@@ -15,6 +15,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use std::collections::HashSet;
 use std::io::Write;
+use std::path::PathBuf;
 use tracing::{info, info_span, warn};
 
 impl From<&ValidateArgs> for FilterConfig {
@@ -136,9 +137,46 @@ fn check_step_script(
 
     let mut checked = false;
     for shell in resolved_shells {
+        let mut prelude_lines = Vec::new();
+        let mut seen = HashSet::new();
+        for raw in step.combined_prelude() {
+            match runner::script::substitute_template_vars(&raw) {
+                Ok(resolved) => {
+                    let path = PathBuf::from(resolved);
+                    if !seen.insert(path.clone()) {
+                        continue;
+                    }
+                    if !runner::script::prelude_matches_shell(&path, &shell) {
+                        continue;
+                    }
+                    if !path.is_file() {
+                        warn!(
+                            "step '{}': prelude file '{}' does not exist",
+                            step.id,
+                            path.display()
+                        );
+                        continue;
+                    }
+                    prelude_lines.push(runner::script::prelude_source_line(&shell, &path));
+                }
+                Err(_) => {
+                    warn!(
+                        "step '{}': cannot resolve prelude path '{}' (missing environment variable)",
+                        step.id, raw
+                    );
+                }
+            }
+        }
+
+        let code = if prelude_lines.is_empty() {
+            script.code.clone()
+        } else {
+            format!("{}\n{}", prelude_lines.join("\n"), script.code)
+        };
+
         let runner_script = runner::Script {
             shell,
-            code: script.code.clone(),
+            code,
             env_values: std::collections::BTreeMap::new(),
         };
 
@@ -280,6 +318,7 @@ mod tests {
                 windows_shell: Some(Shell::PowerShellCore),
                 linux_shell: None,
                 macos_shell: None,
+                prelude: None,
             }),
             ..Default::default()
         };

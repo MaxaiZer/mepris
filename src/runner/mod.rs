@@ -89,6 +89,7 @@ pub struct Step {
 
 impl Step {
     pub fn from(config_step: &config::Step, aliases: &PackageAliases) -> Result<Self> {
+        let prelude = config_step.combined_prelude();
         let resolve_script = |script: &Option<config::Script>| -> Result<Option<Script>> {
             if let Some(s) = script {
                 Ok(Some(Script::from_step(
@@ -96,6 +97,7 @@ impl Step {
                     &config_step.defaults,
                     &config_step.id,
                     &config_step.with,
+                    &prelude,
                 )?))
             } else {
                 Ok(None)

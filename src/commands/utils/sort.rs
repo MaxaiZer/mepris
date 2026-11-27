@@ -268,6 +268,7 @@ fn filter_requires(step: &mut Step, os_info: &OsInfo) -> anyhow::Result<()> {
                 &step.defaults,
                 &step.id,
                 &step.with,
+                &step.combined_prelude(),
             )?;
             let run = run_noninteractive_script(
                 &script,

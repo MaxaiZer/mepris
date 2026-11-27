@@ -90,3 +90,50 @@ fn test_pwsh_run_script_from_file_dir() {
         output
     );
 }
+
+#[test]
+#[cfg(all(test, feature = "pwsh-tests"))]
+fn test_pwsh_prelude() {
+    let _guard = EnvGuard::new("MEPRIS_TEST_SCRIPT_OUTPUT", "1");
+    let dir = tempdir().expect("Failed to create temp dir");
+    let file_path = dir.path().join("file.yaml");
+    let state_file_path = dir.path().join("state.json");
+    let mut output = Vec::new();
+
+    fs::write(
+        dir.path().join("helpers.ps1"),
+        "function Helper-Greet { Write-Output \"hello from ps prelude\" }\n",
+    )
+    .expect("Failed to write helpers.ps1");
+
+    fs::write(
+        &file_path,
+        r#"
+        defaults:
+          prelude: ./helpers.ps1
+        steps:
+          - id: step1
+            script:
+              shell: pwsh
+              run: Helper-Greet
+        "#,
+    )
+    .expect("Failed to write file.yaml");
+
+    let _guard2 = EnvGuard::new("MEPRIS_STATE_PATH", state_file_path.to_str().unwrap());
+
+    let res = mepris::commands::run::handle(
+        RunArgs {
+            file: file_path.to_str().unwrap().to_string(),
+            ..Default::default()
+        },
+        &mut output,
+    );
+    let output = String::from_utf8_lossy(&output);
+    assert!(res.is_ok(), "{}", res.err().unwrap());
+    assert!(
+        output.contains("hello from ps prelude"),
+        "unexpected output: {}",
+        output
+    );
+}

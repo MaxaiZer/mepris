@@ -42,7 +42,7 @@ As usual, every variable declared in a step's own `env:` must be present in your
 
 ## Inherited fields
 
-Only the four script-related fields are inherited: `pre_script`, `script`, `when` and `check`. All other fields belong to each step individually — they are never copied from the referenced step.
+Only the four script-related fields are inherited: `pre_script`, `script`, `when` and `check`. All other fields belong to each step individually — they are never copied from the referenced step. This includes `prelude`: a step's own `prelude` (and the `prelude` from `defaults`) is always applied to its scripts on top of anything a template provides.
 
 For each script field, if **both** steps define it that's an error (inheritance never silently overrides); otherwise whichever side defines it is used. So a shared step can provide just `script` while each consumer adds its own `pre_script`, `when` or `check`.
 

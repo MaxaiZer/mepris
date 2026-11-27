@@ -228,6 +228,7 @@ pub fn filter_by_when_script<'a>(steps: &[&'a Step]) -> anyhow::Result<FilterRes
             &s.defaults,
             &s.id,
             &s.with,
+            &s.combined_prelude(),
         )?;
         let run =
             run_noninteractive_script(&script, Path::new(&s.source_file).parent().unwrap(), None)

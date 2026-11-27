@@ -5,8 +5,9 @@ use crate::{config, utils};
 use anyhow::{Context, bail};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::collections::HashSet;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{env, thread};
@@ -39,11 +40,53 @@ impl Script {
         defaults: &Option<config::Defaults>,
         step_id: &str,
         with: &Option<BTreeMap<String, String>>,
+        prelude: &[String],
     ) -> anyhow::Result<Self> {
         let mut script = Self::from(script, defaults);
         script.env_values = resolve_template_env(step_id, with)?;
+        script.code = apply_prelude(&script.code, &script.shell, step_id, prelude)?;
         Ok(script)
     }
+}
+
+pub enum TemplateError {
+    Undefined(String),
+    InvalidName(String),
+}
+
+pub fn substitute_template_vars(value: &str) -> Result<String, TemplateError> {
+    let mut out = String::new();
+    let chars: Vec<char> = value.chars().collect();
+    let len = chars.len();
+    let mut i = 0;
+
+    while i < len {
+        if chars[i] == '$' && i + 1 < len && chars[i + 1] == '{' {
+            match chars[i + 2..].iter().position(|&c| c == '}') {
+                Some(close) => {
+                    let name: String = chars[i + 2..i + 2 + close].iter().collect();
+                    if utils::env::is_valid_env_var_name(&name) {
+                        match env::var(name.as_str()) {
+                            Ok(value) => out.push_str(&value),
+                            Err(_) => return Err(TemplateError::Undefined(name)),
+                        }
+                    } else {
+                        return Err(TemplateError::InvalidName(name));
+                    }
+                    i = i + 2 + close + 1;
+                }
+                None => {
+                    out.push('$');
+                    i += 1;
+                }
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+
+    Ok(out)
 }
 
 pub fn resolve_template_env(
@@ -65,48 +108,91 @@ pub fn resolve_template_env(
 }
 
 fn resolve_template_value(step_id: &str, key: &str, value: &str) -> anyhow::Result<String> {
-    let mut out = String::new();
-    let chars: Vec<char> = value.chars().collect();
-    let len = chars.len();
-    let mut i = 0;
+    match substitute_template_vars(value) {
+        Ok(value) => Ok(value),
+        Err(TemplateError::Undefined(name)) => bail!(
+            "step '{}': undefined environment variable '{}' referenced in 'with' value for key '{}'",
+            step_id,
+            name,
+            key
+        ),
+        Err(TemplateError::InvalidName(name)) => bail!(
+            "step '{}': invalid variable name '{}' in 'with' value for key '{}' (expected [A-Za-z_][A-Za-z0-9_]*)",
+            step_id,
+            name,
+            key
+        ),
+    }
+}
 
-    while i < len {
-        if chars[i] == '$' && i + 1 < len && chars[i + 1] == '{' {
-            match chars[i + 2..].iter().position(|&c| c == '}') {
-                Some(close) => {
-                    let name: String = chars[i + 2..i + 2 + close].iter().collect();
-                    if utils::env::is_valid_env_var_name(&name) {
-                        match env::var(name.as_str()) {
-                            Ok(value) => out.push_str(&value),
-                            Err(_) => bail!(
-                                "step '{}': undefined environment variable '{}' referenced in 'with' value for key '{}'",
-                                step_id,
-                                name,
-                                key
-                            ),
-                        }
-                    } else {
-                        bail!(
-                            "step '{}': invalid variable name '{}' in 'with' value for key '{}' (expected [A-Za-z_][A-Za-z0-9_]*)",
-                            step_id,
-                            name,
-                            key
-                        );
-                    }
-                    i = i + 2 + close + 1;
-                }
-                None => {
-                    out.push('$');
-                    i += 1;
-                }
-            }
-        } else {
-            out.push(chars[i]);
-            i += 1;
+pub fn apply_prelude(
+    code: &str,
+    shell: &Shell,
+    step_id: &str,
+    prelude: &[String],
+) -> anyhow::Result<String> {
+    let mut lines = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
+    for raw in prelude {
+        let resolved = match substitute_template_vars(raw) {
+            Ok(value) => value,
+            Err(TemplateError::Undefined(name)) => bail!(
+                "step '{}': undefined environment variable '{}' referenced in 'prelude' path '{}'",
+                step_id,
+                name,
+                raw
+            ),
+            Err(TemplateError::InvalidName(name)) => bail!(
+                "step '{}': invalid variable name '{}' in 'prelude' path '{}' (expected [A-Za-z_][A-Za-z0-9_]*)",
+                step_id,
+                name,
+                raw
+            ),
+        };
+        let path = PathBuf::from(resolved);
+        if !seen.insert(path.clone()) {
+            continue;
         }
+        if !prelude_matches_shell(&path, shell) {
+            continue;
+        }
+        if !path.is_file() {
+            bail!(
+                "step '{}': prelude file '{}' does not exist",
+                step_id,
+                path.display()
+            );
+        }
+        lines.push(prelude_source_line(shell, &path));
     }
 
-    Ok(out)
+    if lines.is_empty() {
+        Ok(code.to_string())
+    } else {
+        Ok(format!("{}\n{}", lines.join("\n"), code))
+    }
+}
+
+pub fn prelude_matches_shell(path: &Path, shell: &Shell) -> bool {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) => match ext.to_ascii_lowercase().as_str() {
+            "ps1" | "psm1" => matches!(shell, Shell::PowerShell | Shell::PowerShellCore),
+            "sh" | "bash" => matches!(shell, Shell::Bash),
+            _ => true,
+        },
+        None => true,
+    }
+}
+
+pub fn prelude_source_line(shell: &Shell, path: &Path) -> String {
+    let path_str = path.to_string_lossy().to_string();
+    match shell {
+        Shell::Bash => format!("source '{}'", path_str.replace('\'', r"'\''")),
+        Shell::PowerShell | Shell::PowerShellCore => {
+            format!(". '{}'", path_str.replace('\'', "''"))
+        }
+    }
 }
 
 pub fn resolve_shell(platform: Platform, defaults: &Option<config::Defaults>) -> Shell {
@@ -351,6 +437,8 @@ mod tests {
     use crate::system::os_info::Platform::{Linux, MacOS, Windows};
     use crate::system::shell::Shell::{Bash, PowerShell, PowerShellCore};
     use serial_test::serial;
+    use std::fs;
+    use tempfile::tempdir;
 
     use super::*;
 
@@ -372,6 +460,7 @@ mod tests {
             windows_shell: None,
             linux_shell: None,
             macos_shell: None,
+            prelude: None,
         };
 
         let linux_shell = resolve_shell(Linux, &Some(defaults.clone()));
@@ -390,6 +479,7 @@ mod tests {
             windows_shell: Some(Bash),
             linux_shell: Some(PowerShellCore),
             macos_shell: Some(PowerShell),
+            prelude: None,
         };
 
         let linux_shell = resolve_shell(Linux, &Some(defaults.clone()));
@@ -448,6 +538,74 @@ mod tests {
 
         let value = resolve_template_value("s", "k", "$").unwrap();
         assert_eq!(value, "$");
+    }
+
+    #[test]
+    fn test_apply_prelude_prepends_source_line() {
+        let dir = tempdir().expect("Failed to create temp dir");
+        let file = dir.path().join("helpers.sh");
+        fs::write(&file, "echo hi\n").expect("Failed to write helpers.sh");
+        let path = file.to_string_lossy().to_string();
+
+        let code = apply_prelude("echo main", &Bash, "step1", &[path.clone()]).unwrap();
+        assert_eq!(code, format!("source '{}'\necho main", path));
+    }
+
+    #[test]
+    fn test_apply_prelude_filters_by_shell() {
+        let dir = tempdir().expect("Failed to create temp dir");
+        let ps_file = dir.path().join("helpers.ps1");
+        fs::write(&ps_file, "").expect("Failed to write helpers.ps1");
+        let sh_file = dir.path().join("helpers.sh");
+        fs::write(&sh_file, "").expect("Failed to write helpers.sh");
+
+        // bash skips .ps1 files, pwsh skips .sh files
+        assert_eq!(
+            apply_prelude("echo main", &Bash, "s", &[ps_file.to_string_lossy().to_string()]).unwrap(),
+            "echo main"
+        );
+        assert_eq!(
+            apply_prelude("echo main", &PowerShellCore, "s", &[sh_file.to_string_lossy().to_string()]).unwrap(),
+            "echo main"
+        );
+
+        // pwsh uses dot-source syntax
+        let path = ps_file.to_string_lossy().to_string();
+        let code = apply_prelude("echo main", &PowerShellCore, "s", &[path.clone()]).unwrap();
+        assert_eq!(code, format!(". '{}'\necho main", path));
+    }
+
+    #[test]
+    fn test_apply_prelude_dedupes_by_path() {
+        let dir = tempdir().expect("Failed to create temp dir");
+        let file = dir.path().join("helpers.sh");
+        fs::write(&file, "").expect("Failed to write helpers.sh");
+        let path = file.to_string_lossy().to_string();
+
+        let code = apply_prelude("echo main", &Bash, "s", &[path.clone(), path.clone()]).unwrap();
+        assert_eq!(code, format!("source '{}'\necho main", path));
+    }
+
+    #[test]
+    fn test_apply_prelude_missing_file_error() {
+        let err = apply_prelude("echo main", &Bash, "s1", &["no/such/file.sh".into()])
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("prelude file"), "{msg}");
+    }
+
+    #[test]
+    #[serial]
+    fn test_apply_prelude_undefined_env_var_error() {
+        let err = apply_prelude(
+            "echo main",
+            &Bash,
+            "s1",
+            &["${MEPRIS_PRELUDE_UNSET_12345}/x.sh".into()],
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("undefined environment variable"), "{msg}");
     }
 
     #[test]

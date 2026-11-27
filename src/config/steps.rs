@@ -9,6 +9,29 @@ use std::collections::BTreeMap;
 use strum::IntoEnumIterator;
 use strum_macros::Display;
 
+fn deserialize_prelude<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_yaml::Value>::deserialize(deserializer)?;
+    match value {
+        None => Ok(None),
+        Some(serde_yaml::Value::String(path)) => Ok(Some(vec![path])),
+        Some(serde_yaml::Value::Sequence(paths)) => {
+            let paths = paths
+                .into_iter()
+                .map(|path| {
+                    path.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| de::Error::custom("prelude entries must be strings"))
+                })
+                .collect::<Result<Vec<String>, _>>()?;
+            Ok(Some(paths))
+        }
+        Some(_) => Err(de::Error::custom("prelude must be a string or a list of strings")),
+    }
+}
+
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
@@ -16,12 +39,21 @@ pub struct Defaults {
     pub windows_shell: Option<Shell>,
     pub linux_shell: Option<Shell>,
     pub macos_shell: Option<Shell>,
+    #[serde(default, deserialize_with = "deserialize_prelude")]
+    pub prelude: Option<Vec<String>>,
 }
 
 impl Defaults {
     pub fn merge(inherited: &Option<Defaults>, overrides: &Option<Defaults>) -> Self {
         let inherited = inherited.as_ref();
         let overrides = overrides.as_ref();
+
+        let mut prelude = inherited
+            .and_then(|d| d.prelude.clone())
+            .unwrap_or_default();
+        if let Some(list) = overrides.and_then(|d| d.prelude.as_ref()) {
+            prelude.extend(list.iter().cloned());
+        }
 
         Defaults {
             windows_package_manager: overrides
@@ -36,6 +68,7 @@ impl Defaults {
             macos_shell: overrides
                 .and_then(|overrides| overrides.macos_shell.clone())
                 .or(inherited.and_then(|d| d.macos_shell.clone())),
+            prelude: if prelude.is_empty() { None } else { Some(prelude) },
         }
     }
 }
@@ -207,6 +240,9 @@ pub struct Step {
     #[serde(default)]
     pub provides: Vec<String>,
 
+    #[serde(default, deserialize_with = "deserialize_prelude")]
+    pub prelude: Option<Vec<String>>,
+
     pub extends: Option<String>,
     pub with: Option<BTreeMap<String, String>>,
 
@@ -220,6 +256,18 @@ pub struct Step {
     pub dependencies: Vec<String>,
     #[serde(skip_deserializing)]
     pub dependency_of: Vec<String>,
+}
+
+impl Step {
+    pub fn combined_prelude(&self) -> Vec<String> {
+        self.defaults
+            .as_ref()
+            .and_then(|d| d.prelude.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(self.prelude.clone().unwrap_or_default())
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize)]

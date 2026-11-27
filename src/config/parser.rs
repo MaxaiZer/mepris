@@ -41,7 +41,7 @@ fn parse_recursive(
     let content = fs::read_to_string(&abs_path)
         .with_context(|| format!("Failed to read file '{abs_path_str}'"))?;
     let de = serde_yaml::Deserializer::from_str(&content);
-    let config: Config = serde_path_to_error::deserialize(de).map_err(|e| {
+    let mut config: Config = serde_path_to_error::deserialize(de).map_err(|e| {
         crate::error::YamlParseError(crate::error::yaml_error(
             &abs_path_str,
             &content,
@@ -49,6 +49,10 @@ fn parse_recursive(
             &e.path().to_string(),
         ))
     })?;
+
+    if let Some(prelude) = config.defaults.as_mut().and_then(|d| d.prelude.as_mut()) {
+        resolve_prelude_paths(prelude, &abs_path_str);
+    }
 
     let config_defaults = Defaults::merge(&inherited_defaults, &config.defaults);
 
@@ -72,11 +76,34 @@ fn parse_recursive(
         for own_step in &mut own_steps {
             own_step.source_file.clone_from(&abs_path_str);
             own_step.defaults = Some(config_defaults.clone());
+            if let Some(prelude) = own_step.prelude.as_mut() {
+                resolve_prelude_paths(prelude, &abs_path_str);
+            }
         }
         steps.extend(own_steps);
     }
 
     Ok(steps)
+}
+
+fn resolve_prelude_paths(prelude: &mut Vec<String>, file_path: &str) {
+    let base_dir = Path::new(file_path).parent().unwrap_or(Path::new(""));
+    for path in prelude.iter_mut() {
+        // Paths referencing an environment variable are left untouched:
+        // they may be relative to the variable's value, not to this file.
+        if path.contains("${") || Path::new(path).is_absolute() {
+            continue;
+        }
+        let mut relative: &str = path;
+        while let Some(rest) = relative
+            .strip_prefix("./")
+            .or_else(|| relative.strip_prefix(".\\"))
+        {
+            relative = rest;
+        }
+        let joined = base_dir.join(relative).to_string_lossy().to_string();
+        *path = joined;
+    }
 }
 
 fn normalize_steps(steps: &mut Vec<Step>) {
@@ -419,6 +446,89 @@ mod tests {
         assert_eq!(
             find_defaults("step_without_override").macos_shell.unwrap(),
             Shell::PowerShellCore
+        );
+    }
+
+    #[test]
+    fn test_prelude_paths_resolved_against_declaring_file() {
+        let dir = tempdir().expect("Failed to create temp dir");
+        fs::create_dir(dir.path().join("sub")).expect("Failed to create sub dir");
+        let path = dir.path().join("file.yaml");
+
+        fs::write(
+            &path,
+            r#"
+            defaults:
+              prelude: ./common.sh
+            steps:
+              - id: s1
+                prelude:
+                  - ./sub/extra.sh
+                  - ${MEPRIS_PRELUDE_TEST_VAR}/other.sh
+            "#,
+        )
+        .expect("Failed to write file.yaml");
+
+        let steps = parse(path.to_str().unwrap()).expect("Failed to parse YAML");
+
+        let step = &steps[0];
+        let base = dir.path();
+        // Relative paths are joined against the declaring file's directory.
+        assert!(
+            step.prelude.as_ref().unwrap()[0]
+                .ends_with(&*base.join("sub/extra.sh").to_string_lossy())
+        );
+        // Paths referencing an environment variable stay untouched.
+        assert_eq!(
+            step.prelude.as_ref().unwrap()[1],
+            "${MEPRIS_PRELUDE_TEST_VAR}/other.sh"
+        );
+
+        // The merged defaults carry the defaults-level prelude, resolved the same way.
+        let combined = step.combined_prelude();
+        assert!(combined[0].ends_with(&*base.join("common.sh").to_string_lossy()));
+        assert_eq!(combined.len(), 3);
+    }
+
+    #[test]
+    fn test_prelude_string_form_and_merge_order() {
+        let dir = tempdir().expect("Failed to create temp dir");
+        let parent_path = dir.path().join("parent.yaml");
+        let child_path = dir.path().join("child.yaml");
+
+        fs::write(
+            &parent_path,
+            r#"
+            includes:
+              - child.yaml
+            defaults:
+              prelude: ./parent.sh
+            "#,
+        )
+        .expect("Failed to write parent.yaml");
+
+        fs::write(
+            &child_path,
+            r#"
+            defaults:
+              prelude:
+                - ./child.sh
+            steps:
+              - id: s1
+            "#,
+        )
+        .expect("Failed to write child.yaml");
+
+        let steps = parse(parent_path.to_str().unwrap()).expect("Failed to parse YAML");
+
+        let step = &steps[0];
+        let combined = step.combined_prelude();
+        // Inherited defaults first, then the declaring file's defaults.
+        assert!(
+            combined[0].ends_with(&*dir.path().join("parent.sh").to_string_lossy())
+        );
+        assert!(
+            combined[1].ends_with(&*dir.path().join("child.sh").to_string_lossy())
         );
     }
 

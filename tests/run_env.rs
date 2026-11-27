@@ -194,3 +194,78 @@ fn test_invalid_env_file() {
     assert!(res.is_err());
     assert!(res.unwrap_err().to_string().contains("Failed to load .env"));
 }
+
+#[test]
+fn test_dry_run_show_env_prints_variable_values() {
+    let dir = tempdir().expect("Failed to create temp dir");
+    let file_path = dir.path().join("file.yaml");
+
+    fs::write(
+        &file_path,
+        r#"
+        steps:
+          - id: "step1"
+            env: ["PATH6"]
+            script: |
+                echo "PATH6=$PATH6"
+        "#,
+    )
+    .expect("Failed to write file.yaml");
+
+    let _guard = EnvGuard::new("PATH6", "value6");
+    let mut output = Vec::new();
+
+    let res = handle(
+        RunArgs {
+            file: file_path.to_str().unwrap().to_string(),
+            dry_run: true,
+            show_env: true,
+            ..Default::default()
+        },
+        &mut output,
+    );
+
+    assert!(res.is_ok(), "{}", res.as_ref().unwrap_err());
+    let output = String::from_utf8_lossy(&output);
+    assert!(
+        output.contains("env:  PATH6=value6"),
+        "unexpected output: {output}"
+    );
+}
+
+#[test]
+fn test_dry_run_without_show_env_hides_variable_values() {
+    let dir = tempdir().expect("Failed to create temp dir");
+    let file_path = dir.path().join("file.yaml");
+
+    fs::write(
+        &file_path,
+        r#"
+        steps:
+          - id: "step1"
+            env: ["PATH7"]
+            script: |
+                echo "PATH7=$PATH7"
+        "#,
+    )
+    .expect("Failed to write file.yaml");
+
+    let _guard = EnvGuard::new("PATH7", "value7");
+    let mut output = Vec::new();
+
+    let res = handle(
+        RunArgs {
+            file: file_path.to_str().unwrap().to_string(),
+            dry_run: true,
+            ..Default::default()
+        },
+        &mut output,
+    );
+
+    assert!(res.is_ok(), "{}", res.as_ref().unwrap_err());
+    let output = String::from_utf8_lossy(&output);
+    assert!(
+        !output.contains("PATH7=value7"),
+        "unexpected output: {output}"
+    );
+}

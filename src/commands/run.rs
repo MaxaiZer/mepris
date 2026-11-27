@@ -110,7 +110,13 @@ pub fn handle(args: RunArgs, out: &mut impl Write) -> Result<()> {
             .cloned()
             .collect::<Vec<&ExcludedStep>>();
 
-        print_dry_run_info(&excluded_steps, &dry_run_plan, args.show_skipped, out)?;
+        print_dry_run_info(
+            &excluded_steps,
+            &dry_run_plan,
+            args.show_skipped,
+            args.show_env,
+            out,
+        )?;
     }
     Ok(())
 }
@@ -119,6 +125,7 @@ fn print_dry_run_info(
     excluded_steps: &[&ExcludedStep],
     dry_run_plan: &dry::RunPlan,
     show_skipped: bool,
+    show_env: bool,
     out: &mut impl Write,
 ) -> Result<()> {
     let has_pulled_dependencies = !dry_run_plan.steps_to_run.is_empty()
@@ -163,6 +170,7 @@ fn print_dry_run_info(
                 step_id.cyan(),
                 step_extra_info
             )?;
+            print_env_info(step, show_env, out)?;
             continue;
         }
 
@@ -183,6 +191,7 @@ fn print_dry_run_info(
                 )?;
             }
 
+            print_env_info(step, show_env, out)?;
             print_shells_info(step, out)?;
             continue;
         }
@@ -194,6 +203,7 @@ fn print_dry_run_info(
             step_extra_info,
         )?;
 
+        print_env_info(step, show_env, out)?;
         print_packages_info(step, out)?;
         print_shells_info(step, out)?;
     }
@@ -204,6 +214,35 @@ fn print_dry_run_info(
 
     if show_skipped {
         print_excluded(excluded_steps, !dry_run_plan.steps_to_run.is_empty(), out)?;
+    }
+
+    Ok(())
+}
+
+fn print_env_info(step: &StepRun, show_env: bool, out: &mut impl Write) -> Result<()> {
+    if !show_env {
+        return Ok(());
+    }
+
+    let indent = "     ";
+    let values_indent = format!("{indent}      ");
+
+    for (i, env_value) in step.env.iter().enumerate() {
+        let label = if i == 0 {
+            format!("{indent}env:  ")
+        } else {
+            values_indent.clone()
+        };
+        writeln!(out, "{label}{env_value}")?;
+    }
+
+    for (i, (name, value)) in step.with_values.iter().enumerate() {
+        let label = if i == 0 {
+            format!("{indent}with: ")
+        } else {
+            values_indent.clone()
+        };
+        writeln!(out, "{label}{name}={value}")?;
     }
 
     Ok(())
@@ -377,8 +416,9 @@ mod tests {
     use crate::config::Script;
     use crate::config::expr::Expr;
     use crate::runner::StepCompletedResult;
-    use crate::runner::dry::{PackageInfo, PackageManagerInfo, RunPlan, StepRun};
+    use crate::runner::dry::{EnvValue, PackageInfo, PackageManagerInfo, RunPlan, StepRun};
     use crate::system::os_info::{OsInfo, Platform};
+    use std::collections::BTreeMap;
     use std::io::Cursor;
 
     fn create_step_run(
@@ -442,6 +482,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -489,6 +530,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -536,6 +578,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -586,6 +629,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -654,6 +698,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -734,6 +779,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -800,6 +846,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -853,6 +900,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -902,6 +950,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -941,6 +990,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -973,6 +1023,7 @@ mod tests {
             &filter_res.excluded_steps(),
             &dry_run_plan,
             true,
+            false,
             &mut output,
         )
         .unwrap();
@@ -1009,7 +1060,7 @@ mod tests {
             ],
         };
 
-        print_dry_run_info(&excluded_steps, &dry_run_plan, true, &mut output).unwrap();
+        print_dry_run_info(&excluded_steps, &dry_run_plan, true, false, &mut output).unwrap();
 
         let output_str = String::from_utf8(output.into_inner()).unwrap();
         assert!(output_str.contains("[PULLED DEPENDENCIES]"));
@@ -1039,7 +1090,7 @@ mod tests {
             ],
         };
 
-        print_dry_run_info(&excluded_steps, &dry_run_plan, true, &mut output).unwrap();
+        print_dry_run_info(&excluded_steps, &dry_run_plan, true, false, &mut output).unwrap();
 
         let output_str = String::from_utf8(output.into_inner()).unwrap();
         assert!(output_str.contains("dependency of step2"));
@@ -1058,7 +1109,7 @@ mod tests {
             )],
         };
 
-        print_dry_run_info(&excluded_steps, &dry_run_plan, true, &mut output).unwrap();
+        print_dry_run_info(&excluded_steps, &dry_run_plan, true, false, &mut output).unwrap();
 
         let clean = strip_ansi_escapes::strip(output.into_inner());
         let output_str = String::from_utf8(clean).unwrap();
@@ -1083,7 +1134,7 @@ mod tests {
             steps_to_run: vec![step_run],
         };
 
-        print_dry_run_info(&excluded_steps_ref, &dry_run_plan, true, &mut output).unwrap();
+        print_dry_run_info(&excluded_steps_ref, &dry_run_plan, true, false, &mut output).unwrap();
 
         let clean = strip_ansi_escapes::strip(output.into_inner());
         let output_str = String::from_utf8(clean).unwrap();
@@ -1123,7 +1174,7 @@ mod tests {
             steps_to_run: vec![step_run],
         };
 
-        print_dry_run_info(&excluded_steps_ref, &dry_run_plan, true, &mut output).unwrap();
+        print_dry_run_info(&excluded_steps_ref, &dry_run_plan, true, false, &mut output).unwrap();
 
         let clean = strip_ansi_escapes::strip(output.into_inner());
         let output_str = String::from_utf8(clean).unwrap();
@@ -1163,11 +1214,152 @@ mod tests {
             steps_to_run: vec![step_run],
         };
 
-        print_dry_run_info(&excluded_steps_ref, &dry_run_plan, true, &mut output).unwrap();
+        print_dry_run_info(&excluded_steps_ref, &dry_run_plan, true, false, &mut output).unwrap();
 
         let output_str = String::from_utf8(output.into_inner()).unwrap();
         assert!(
             output_str.contains("fish, zsh"),
+            "unexpected output: \n{}",
+            output_str
+        );
+    }
+
+    fn create_step_run_with_env(
+        env: Vec<EnvValue>,
+        with_values: BTreeMap<String, String>,
+    ) -> StepRun {
+        StepRun {
+            env,
+            with_values,
+            ..create_step_run(
+                "step1",
+                StepCompletedResult::HasScriptWithoutCheck,
+                StepSelectionReason::MatchedFilter,
+            )
+        }
+    }
+
+    #[test]
+    fn test_print_info_env_info_hidden_without_flag() {
+        let mut output = Cursor::new(Vec::new());
+        let excluded_steps: Vec<&ExcludedStep> = vec![];
+        let dry_run_plan = RunPlan {
+            steps_to_run: vec![create_step_run_with_env(
+                vec![EnvValue {
+                    name: "PATH1".to_string(),
+                    value: Some("value1".to_string()),
+                }],
+                BTreeMap::from([("A".to_string(), "a".to_string())]),
+            )],
+        };
+
+        print_dry_run_info(&excluded_steps, &dry_run_plan, false, false, &mut output).unwrap();
+
+        let output_str = String::from_utf8(output.into_inner()).unwrap();
+        assert!(
+            !output_str.contains("env:") && !output_str.contains("with:"),
+            "unexpected output: \n{}",
+            output_str
+        );
+        assert_eq!(
+            output_str.lines().count(),
+            2,
+            "unexpected output: \n{}",
+            output_str
+        );
+    }
+
+    #[test]
+    fn test_print_info_env_info_with_flag() {
+        let mut output = Cursor::new(Vec::new());
+        let excluded_steps: Vec<&ExcludedStep> = vec![];
+        let dry_run_plan = RunPlan {
+            steps_to_run: vec![create_step_run_with_env(
+                vec![
+                    EnvValue {
+                        name: "PATH1".to_string(),
+                        value: Some("value1".to_string()),
+                    },
+                    EnvValue {
+                        name: "PATH2".to_string(),
+                        value: None,
+                    },
+                ],
+                BTreeMap::from([
+                    ("A".to_string(), "a".to_string()),
+                    ("B".to_string(), "b".to_string()),
+                ]),
+            )],
+        };
+
+        print_dry_run_info(&excluded_steps, &dry_run_plan, false, true, &mut output).unwrap();
+
+        let output_str = String::from_utf8(output.into_inner()).unwrap();
+        assert!(
+            output_str.contains("     env:  PATH1=value1"),
+            "unexpected output: \n{}",
+            output_str
+        );
+        assert!(
+            output_str.contains("\n           PATH2=<not set>"),
+            "unexpected output: \n{}",
+            output_str
+        );
+        assert!(
+            output_str.contains("     with: A=a"),
+            "unexpected output: \n{}",
+            output_str
+        );
+        assert!(
+            output_str.contains("\n           B=b"),
+            "unexpected output: \n{}",
+            output_str
+        );
+    }
+
+    #[test]
+    fn test_print_info_env_info_shown_for_completed_step() {
+        let mut output = Cursor::new(Vec::new());
+        let excluded_steps: Vec<&ExcludedStep> = vec![];
+        let mut step_run = create_step_run(
+            "step1",
+            StepCompletedResult::Completed,
+            StepSelectionReason::MatchedFilter,
+        );
+        step_run.with_values =
+            BTreeMap::from([("PATH_NOTLIKE".to_string(), "*base-sco*".to_string())]);
+        let dry_run_plan = RunPlan {
+            steps_to_run: vec![step_run],
+        };
+
+        print_dry_run_info(&excluded_steps, &dry_run_plan, false, true, &mut output).unwrap();
+
+        let output_str = String::from_utf8(output.into_inner()).unwrap();
+        assert!(
+            output_str.contains("     with: PATH_NOTLIKE=*base-sco*"),
+            "unexpected output: \n{}",
+            output_str
+        );
+    }
+
+    #[test]
+    fn test_print_info_env_info_omitted_when_empty() {
+        let mut output = Cursor::new(Vec::new());
+        let excluded_steps: Vec<&ExcludedStep> = vec![];
+        let dry_run_plan = RunPlan {
+            steps_to_run: vec![create_step_run(
+                "step1",
+                StepCompletedResult::HasScriptWithoutCheck,
+                StepSelectionReason::MatchedFilter,
+            )],
+        };
+
+        print_dry_run_info(&excluded_steps, &dry_run_plan, false, true, &mut output).unwrap();
+
+        let output_str = String::from_utf8(output.into_inner()).unwrap();
+        assert_eq!(
+            output_str.lines().count(),
+            2,
             "unexpected output: \n{}",
             output_str
         );

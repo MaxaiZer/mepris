@@ -23,6 +23,7 @@ mepris run -f config.yaml -t "backend && !docker"
 mepris run -f config.yaml -s step1 -s step2
 mepris run -f config.yaml -i
 mepris run -f config.yaml --dry-run --show-skipped
+mepris run -f config.yaml --dry-run --show-env
 ```
 
 * `-t, --tag` — filter steps using a tag expression
@@ -30,6 +31,7 @@ mepris run -f config.yaml --dry-run --show-skipped
 * `-i, --interactive` — confirm each step before execution
 * `-d, --dry-run` — show execution plan without running anything
 * `--show-skipped` — show steps that would be skipped (requires `--dry-run`)
+* `--show-env` — show each step's `env` variables and resolved `with` values (requires `--dry-run`)
 * `--debug` — enable debug output (shows script execution time, exit codes, etc.)
 
 Dry-run output example:
@@ -41,6 +43,15 @@ Dry-run output example:
 [SELECTED STEPS]
 🚀 Would run step setup_db (pending steps: install_postgres)
 ✅ Step install-rust completed
+```
+
+With `--show-env` every step gets its environment listed: declared `env` variables with their current values (taken from the environment mepris itself runs in, including `.env`) and the values `mepris` resolved from `with`.
+```
+From start.yaml:
+  🚀 Would run step start-server (pending steps: start-rabbitmq)
+     env:  SERVER_CONNECTION_STRING=Server=127.0.0.1;Port=5432;Username=postgres;Password=postgres;Database=MyDB
+     with: EXE_PATH=C:\repos\server\src\bin\Debug\net6.0\Server.exe
+           WINDOW_TITLE=My-Server
 ```
 ---
 
@@ -60,6 +71,7 @@ mepris resume --dry-run --show-skipped
 * `-i` — resume in interactive mode (for example, to skip failed step)
 * `-d, --dry-run` — show execution plan without running anything
 * `--show-skipped` — show steps that would be skipped (requires `--dry-run`)
+* `--show-env` — show each step's `env` variables and resolved `with` values (requires `--dry-run`)
 * `--debug` — enable debug output (shows script execution time, exit codes, etc.)
 
 ---

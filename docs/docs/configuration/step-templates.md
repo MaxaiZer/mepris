@@ -68,3 +68,5 @@ Rules:
 :::info
 Interpolation happens in mepris itself, not in your shell — it works identically for `bash`, `powershell` and `pwsh`. There is no escape sequence: a literal `${` inside a `with` value will always be treated as an environment reference.
 :::
+
+To see what a `with` value actually resolves to, run the plan in dry-run mode with `--show-env`: it prints the resolved values next to each step together with the step's own `env` variables.

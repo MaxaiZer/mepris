@@ -1,5 +1,5 @@
 use std::cmp::PartialEq;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -77,6 +77,7 @@ enum ExecutionResult {
 pub struct Step {
     pub id: String,
     pub package_setup: Option<StepPackages>,
+    pub env: Vec<String>,
     pub pre_script: Option<Script>,
     pub script: Option<Script>,
     pub check_script: Option<Script>,
@@ -125,6 +126,7 @@ impl Step {
         Ok(Step {
             id: config_step.id.clone(),
             package_setup,
+            env: config_step.env.clone(),
             pre_script: resolve_script(&config_step.pre_script)?,
             script: resolve_script(&config_step.script)?,
             check_script: resolve_script(&config_step.check_script)?,
@@ -151,6 +153,18 @@ impl Step {
 
     pub fn directory(&self) -> &Path {
         Path::new(&self.source_file).parent().unwrap()
+    }
+
+    pub fn with_values(&self) -> Option<&BTreeMap<String, String>> {
+        [
+            self.pre_script.as_ref(),
+            self.script.as_ref(),
+            self.check_script.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|script| &script.env_values)
+        .next()
     }
 
     pub fn is_completed(

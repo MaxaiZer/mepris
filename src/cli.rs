@@ -77,6 +77,12 @@ pub struct RunArgs {
     pub show_skipped: bool,
     #[arg(
         long,
+        help = "Show steps' environment variables (declared 'env' and resolved 'with' values)",
+        requires = "dry_run"
+    )]
+    pub show_env: bool,
+    #[arg(
+        long,
         help = "Enable debug output (shows script execution time, exit codes, etc.)"
     )]
     pub debug: bool,
@@ -104,6 +110,12 @@ pub struct ResumeArgs {
         requires = "dry_run"
     )]
     pub show_skipped: bool,
+    #[arg(
+        long,
+        help = "Show steps' environment variables (declared 'env' and resolved 'with' values)",
+        requires = "dry_run"
+    )]
+    pub show_env: bool,
     #[arg(
         long,
         help = "Enable debug output (shows script execution time, exit codes, etc.)"

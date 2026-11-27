@@ -2,7 +2,7 @@ use crate::config::StepSelectionReason;
 use crate::logging::EventType;
 use crate::runner::{Step, StepCompletedResult};
 use crate::system::shell::is_shell_available;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use tracing::debug;
 
@@ -17,6 +17,25 @@ pub struct StepRun {
     pub selection_reason: StepSelectionReason,
     pub dependencies: Vec<String>,
     pub dependency_of: Vec<String>,
+    pub env: Vec<EnvValue>,
+    pub with_values: BTreeMap<String, String>,
+}
+
+#[derive(Debug)]
+pub struct EnvValue {
+    pub name: String,
+    pub value: Option<String>,
+}
+
+impl fmt::Display for EnvValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}={}",
+            self.name,
+            self.value.as_deref().unwrap_or("<not set>")
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -61,6 +80,15 @@ pub fn run(steps: &[Step]) -> anyhow::Result<RunPlan> {
             selection_reason: step.selection_reason.clone(),
             dependencies: step.dependencies.clone(),
             dependency_of: step.dependency_of.clone(),
+            env: step
+                .env
+                .iter()
+                .map(|name| EnvValue {
+                    name: name.clone(),
+                    value: std::env::var(name).ok(),
+                })
+                .collect(),
+            with_values: step.with_values().cloned().unwrap_or_default(),
             ..Default::default()
         };
 

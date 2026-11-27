@@ -173,3 +173,47 @@ fn test_extends_when_script_receives_vars() {
     assert!(res.is_ok(), "{}", res.as_ref().unwrap_err());
     assert!(output.contains("when-ok-whenvalue"));
 }
+
+#[test]
+fn test_dry_run_show_env_prints_resolved_with() {
+    let dir = tempdir().expect("Failed to create temp dir");
+    let file_path = dir.path().join("file.yaml");
+    let mut output = Vec::new();
+
+    fs::write(
+        &file_path,
+        r#"
+        steps:
+          - id: "echo-step"
+            env: [A]
+            script: |
+              echo "$A"
+
+          - id: "consumer1"
+            extends: echo-step
+            with:
+              A: "${MEPRIS_TPL_WITH_1}"
+        "#,
+    )
+    .expect("Failed to write file.yaml");
+
+    let _guard = EnvGuard::new("MEPRIS_TPL_WITH_1", "resolved_value");
+
+    let res = run_handle(
+        RunArgs {
+            file: file_path.to_str().unwrap().to_string(),
+            dry_run: true,
+            show_env: true,
+            steps: vec!["consumer1".to_string()],
+            ..Default::default()
+        },
+        &mut output,
+    );
+
+    assert!(res.is_ok(), "{}", res.as_ref().unwrap_err());
+    let output = String::from_utf8_lossy(&output);
+    assert!(
+        output.contains("with: A=resolved_value"),
+        "unexpected output: {output}"
+    );
+}

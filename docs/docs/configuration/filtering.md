@@ -26,6 +26,8 @@ All when-scripts are executed at the start of run. So:
 They are also executed in dry-run, so they **must not** create side effects.
 :::
 
+The output of a `when`-script is not shown by default. Run with `--debug` to see its stdout/stderr and find out why a step was excluded.
+
 Examples:
 
 ```

@@ -2,6 +2,7 @@ use crate::commands::utils::check_step_env;
 use crate::commands::utils::filters::{AllFiltersResult, StepFilter};
 use crate::config::expr::os::eval_os_expr;
 use crate::config::{Require, Step, StepSelectionReason};
+use crate::logging::EventType;
 use crate::runner::run_noninteractive_script;
 use crate::runner::script::ScriptStatus;
 use crate::system::os_info::OsInfo;
@@ -9,6 +10,7 @@ use crate::{runner, utils};
 use anyhow::{Context, bail};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use tracing::{debug, debug_span};
 
 pub fn toposort_steps(
     filter_result: &AllFiltersResult,
@@ -263,6 +265,7 @@ fn filter_requires(step: &mut Step, os_info: &OsInfo) -> anyhow::Result<()> {
 
         if require.when_script.is_some() {
             check_step_env(step)?;
+            let _span = debug_span!("when-script check", step_id = step.id).entered();
             let script = runner::Script::from_step(
                 require.when_script.as_ref().unwrap(),
                 &step.defaults,
@@ -279,6 +282,15 @@ fn filter_requires(step: &mut Step, os_info: &OsInfo) -> anyhow::Result<()> {
                 "failed to run require '{}' when-script for step '{}'",
                 require.id, step.id
             ))?;
+
+            debug!(
+                event_type = %EventType::ScriptCompleted.as_str(),
+                code = run.status.code(),
+                elapsed_secs = run.time.as_secs_f64(),
+                kind = format!("require '{}' when-script", require.id),
+                stdout = %run.stdout,
+                stderr = %run.stderr,
+            );
 
             match run.status {
                 ScriptStatus::Success => {}

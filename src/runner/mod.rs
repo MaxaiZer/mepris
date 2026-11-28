@@ -223,6 +223,8 @@ impl Step {
                 code = res.status.code(),
                 elapsed_secs = res.time.as_secs_f64(),
                 kind = "check-script",
+                stdout = %res.stdout,
+                stderr = %res.stderr,
             );
 
             match res.status {

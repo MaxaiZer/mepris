@@ -15,6 +15,8 @@ By **completion**, I mean that all the step’s packages (if any) are installed 
 `check` script is needed to verify completion only if step has `script`.  
 Without it, program cannot determine the completion state, so the step will not be marked as completed in `dry-run` or interactive mode.  
 `pre_script` doesn't require `check` because its main purpose to prepare environment for packages installation. If packages are installed, then it's reasonable to assume that `pre_script` was successful.
+
+The pre-run completion check executes the `check` script, but its output is not shown by default. Run with `--debug` to see stdout/stderr and find out why a step is considered completed.
 :::
 
 :::warning

@@ -258,6 +258,17 @@ where
                         kind, current_step_id, duration
                     );
                 }
+                for (label, key) in [("stdout", "stdout"), ("stderr", "stderr")] {
+                    if let Some(value) = v.fields.get(key)
+                        && !value.trim().is_empty()
+                    {
+                        _ = writeln!(
+                            out,
+                            "{pad}{label}:\n{pad}{}",
+                            value.replace('\n', &format!("\n{pad}"))
+                        );
+                    }
+                }
             }
             EventType::CompletedStepSkipped => {
                 _ = writeln!(

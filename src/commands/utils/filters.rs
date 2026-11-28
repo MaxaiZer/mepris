@@ -239,6 +239,8 @@ pub fn filter_by_when_script<'a>(steps: &[&'a Step]) -> anyhow::Result<FilterRes
             code = run.status.code(),
             elapsed_secs = run.time.as_secs_f64(),
             kind = "when-script",
+            stdout = %run.stdout,
+            stderr = %run.stderr,
         );
         match run.status {
             ScriptStatus::Success => matching.push(*s),

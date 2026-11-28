@@ -227,6 +227,8 @@ impl ScriptStatus {
 pub struct ScriptResult {
     pub status: ScriptStatus,
     pub time: Duration,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 pub fn run_script(
@@ -254,7 +256,7 @@ pub fn run_script(
         env::var("MEPRIS_TEST_SCRIPT_OUTPUT").is_ok(),
         out,
     )?;
-    get_script_result(&status, &time)
+    get_script_result(&status, &time, String::new(), String::new())
 }
 
 pub fn run_noninteractive_script(
@@ -275,15 +277,16 @@ pub fn run_noninteractive_script(
         command.env(key, value);
     }
     command.stdin(Stdio::null());
-    command.stdout(Stdio::null());
-    command.stderr(Stdio::null());
     command.current_dir(dir);
 
-    let mut child = command.spawn().context(format!("failed to run {}", cmd))?;
-
     let time = Instant::now();
-    let status = child.wait()?;
-    get_script_result(&status, &time)
+    let output = command.output().context(format!("failed to run {}", cmd))?;
+    get_script_result(
+        &output.status,
+        &time,
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
 
 fn get_script_cmd(script: &Script) -> (&str, Vec<String>, Option<TempPath>) {
@@ -328,6 +331,8 @@ fn requires_syntax_check_before_run(shell: Shell) -> bool {
 fn get_script_result(
     status: &std::process::ExitStatus,
     time: &Instant,
+    stdout: String,
+    stderr: String,
 ) -> anyhow::Result<ScriptResult> {
     if !status.success() {
         match status.code() {
@@ -335,6 +340,8 @@ fn get_script_result(
                 return Ok(ScriptResult {
                     status: ScriptStatus::Failed(code),
                     time: time.elapsed(),
+                    stdout,
+                    stderr,
                 });
             }
             None => bail!("script terminated by signal"),
@@ -343,6 +350,8 @@ fn get_script_result(
     Ok(ScriptResult {
         status: ScriptStatus::Success,
         time: time.elapsed(),
+        stdout,
+        stderr,
     })
 }
 
@@ -606,6 +615,36 @@ mod tests {
         .unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("undefined environment variable"), "{msg}");
+    }
+
+    #[test]
+    #[serial]
+    fn test_run_noninteractive_script_captures_stdout_and_stderr() -> anyhow::Result<()> {
+        let script = Script {
+            shell: Bash,
+            code: "echo hello; echo oops >&2; exit 3".to_string(),
+            env_values: BTreeMap::new(),
+        };
+        let res = run_noninteractive_script(&script, Path::new("."), None)?;
+        assert!(matches!(res.status, ScriptStatus::Failed(3)));
+        assert_eq!(res.stdout.trim(), "hello");
+        assert_eq!(res.stderr.trim(), "oops");
+        Ok(())
+    }
+
+    #[test]
+    #[serial]
+    fn test_run_noninteractive_script_captures_empty_output_on_success() -> anyhow::Result<()> {
+        let script = Script {
+            shell: Bash,
+            code: "exit 0".to_string(),
+            env_values: BTreeMap::new(),
+        };
+        let res = run_noninteractive_script(&script, Path::new("."), None)?;
+        assert!(matches!(res.status, ScriptStatus::Success));
+        assert!(res.stdout.is_empty());
+        assert!(res.stderr.is_empty());
+        Ok(())
     }
 
     #[test]

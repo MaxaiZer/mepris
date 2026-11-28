@@ -32,7 +32,7 @@ mepris run -f config.yaml --dry-run --show-env
 * `-d, --dry-run` — show execution plan without running anything
 * `--show-skipped` — show steps that would be skipped (requires `--dry-run`)
 * `--show-env` — show each step's `env` variables and resolved `with` values (requires `--dry-run`)
-* `--debug` — enable debug output (shows script execution time, exit codes, etc.)
+* `--debug` — enable debug output (shows script execution time, exit codes, stdout/stderr of `when`/`check` scripts, etc.)
 
 Dry-run output example:
 ```
@@ -72,7 +72,7 @@ mepris resume --dry-run --show-skipped
 * `-d, --dry-run` — show execution plan without running anything
 * `--show-skipped` — show steps that would be skipped (requires `--dry-run`)
 * `--show-env` — show each step's `env` variables and resolved `with` values (requires `--dry-run`)
-* `--debug` — enable debug output (shows script execution time, exit codes, etc.)
+* `--debug` — enable debug output (shows script execution time, exit codes, stdout/stderr of `when`/`check` scripts, etc.)
 
 ---
 

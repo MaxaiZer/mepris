@@ -3,6 +3,7 @@ use crate::commands::utils::filters::{AllFiltersResult, StepFilter};
 use crate::config::expr::os::eval_os_expr;
 use crate::config::{Require, Step, StepSelectionReason};
 use crate::logging::EventType;
+use crate::runner::context::RunContext;
 use crate::runner::run_noninteractive_script;
 use crate::runner::script::ScriptStatus;
 use crate::system::os_info::OsInfo;
@@ -15,6 +16,7 @@ use tracing::{debug, debug_span};
 pub fn toposort_steps(
     filter_result: &AllFiltersResult,
     os_info: &OsInfo,
+    ctx: Option<&RunContext>,
 ) -> anyhow::Result<Vec<Step>> {
     let filtered_steps: Vec<Step> = filter_result
         .filtered_steps
@@ -58,6 +60,7 @@ pub fn toposort_steps(
         &mut providers,
         &mut unknown_requires,
         os_info,
+        ctx,
     )?;
     check_for_errors(&unknown_requires)?;
 
@@ -139,6 +142,7 @@ fn add_dependencies(
     providers: &mut HashMap<String, Vec<ProviderRef>>,
     unknown_requires: &mut HashMap<String, Vec<String>>,
     os_info: &OsInfo,
+    ctx: Option<&RunContext>,
 ) -> anyhow::Result<()> {
     let mut stack: Vec<usize> = Vec::new();
     let mut scheduled_steps: HashSet<usize> = HashSet::new();
@@ -167,6 +171,7 @@ fn add_dependencies(
             &mut stack,
             &mut scheduled_steps,
             os_info,
+            ctx,
         )?;
     }
 
@@ -185,11 +190,13 @@ fn add_dependencies(
             &mut stack,
             &mut scheduled_steps,
             os_info,
+            ctx,
         )?;
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_step_dependencies(
     step: &mut Step,
     completed_steps_idx: &HashSet<usize>,
@@ -198,6 +205,7 @@ fn push_step_dependencies(
     stack: &mut Vec<usize>,
     scheduled_steps: &mut HashSet<usize>,
     os_info: &OsInfo,
+    ctx: Option<&RunContext>,
 ) -> anyhow::Result<()> {
     // requires whose provider was already handled in a previous run are considered satisfied
     step.requires.retain(|r| match providers.get(&r.id) {
@@ -212,7 +220,7 @@ fn push_step_dependencies(
     });
 
     // the current step is guaranteed to be executed, so we can filter its requires (possible os / when script checks).
-    filter_requires(step, os_info)?;
+    filter_requires(step, os_info, ctx)?;
     for require in &step.requires {
         if let Some(provider_steps) = providers.get(&require.id) {
             if provider_steps.len() > 1 {
@@ -253,7 +261,11 @@ fn push_step_dependencies(
     Ok(())
 }
 
-fn filter_requires(step: &mut Step, os_info: &OsInfo) -> anyhow::Result<()> {
+fn filter_requires(
+    step: &mut Step,
+    os_info: &OsInfo,
+    ctx: Option<&RunContext>,
+) -> anyhow::Result<()> {
     let mut filtered_required: Vec<Require> = Vec::new();
 
     for require in &step.requires {
@@ -277,6 +289,7 @@ fn filter_requires(step: &mut Step, os_info: &OsInfo) -> anyhow::Result<()> {
                 &script,
                 Path::new(&step.source_file).parent().unwrap(),
                 None,
+                ctx,
             )
             .context(format!(
                 "failed to run require '{}' when-script for step '{}'",
@@ -401,7 +414,7 @@ mod tests {
         let step = make_step("step1", vec![], vec![]);
         let filter_res = make_filters_result(vec![&step], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "step1");
@@ -427,7 +440,7 @@ mod tests {
             ],
         );
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "step1");
@@ -445,7 +458,7 @@ mod tests {
         let step3 = make_step("step3", vec![], vec![]);
         let filter_res = make_filters_result(vec![&step1, &step2, &step3], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].id, "step1");
@@ -462,7 +475,7 @@ mod tests {
         let step1 = make_step("step1", vec![], vec!["step1_completed"]);
         let filter_res = make_filters_result(vec![&step1, &step2, &step3], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result[0].id, "step1");
         assert_eq!(result[0].dependency_of.len(), 1);
@@ -490,7 +503,7 @@ mod tests {
         let step1 = make_step("step1", vec![], vec!["step1_completed"]);
         let filter_res = make_filters_result(vec![&step3], vec![(ByTags, &step1), (ByIds, &step2)]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result[0].id, "step1");
         assert_eq!(result[0].dependency_of.len(), 1);
@@ -530,7 +543,7 @@ mod tests {
         step1.os = Some(Expr::Var("windows".to_string()));
         let filter_res = make_filters_result(vec![&step3], vec![(ByOs, &step1), (ByTags, &step2)]);
 
-        let result = toposort_steps(&filter_res, &make_os_info());
+        let result = toposort_steps(&filter_res, &make_os_info(), None);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
@@ -550,7 +563,7 @@ mod tests {
         let filter_res =
             make_filters_result(vec![&step3], vec![(ByWhenScript, &step1), (ByTags, &step2)]);
 
-        let result = toposort_steps(&filter_res, &make_os_info());
+        let result = toposort_steps(&filter_res, &make_os_info(), None);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
@@ -571,7 +584,7 @@ mod tests {
         let step1 = make_step("step1", vec![], vec![]);
         let filter_res = make_filters_result(vec![&step1, &step2, &step3, &step4, &step5], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result[0].id, "step1");
         assert_eq!(result[1].id, "step4");
@@ -590,7 +603,7 @@ mod tests {
         step1.os = Some(Expr::Var("windows".to_string()));
         let filter_res = make_filters_result(vec![&step2, &step3], vec![(ByOs, &step1)]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result[1].id, "step3");
         assert_eq!(result[0].dependency_of[0], "step3");
@@ -603,7 +616,7 @@ mod tests {
         let step1 = make_step("step1", vec!["unknown"], vec![]);
         let filter_res = make_filters_result(vec![&step1], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info());
+        let result = toposort_steps(&filter_res, &make_os_info(), None);
 
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("unknown requires"));
@@ -616,7 +629,7 @@ mod tests {
         let step1 = make_step("step1", vec!["step3_completed"], vec!["step1_completed"]);
         let filter_res = make_filters_result(vec![&step1, &step2, &step3], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info());
+        let result = toposort_steps(&filter_res, &make_os_info(), None);
 
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
@@ -631,7 +644,7 @@ mod tests {
 
         let filter_res = make_filters_result(vec![&step1, &step2, &step3], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info());
+        let result = toposort_steps(&filter_res, &make_os_info(), None);
 
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
@@ -644,7 +657,7 @@ mod tests {
         let consumer = make_step("consumer", vec!["artifact"], vec![]);
         let filter_res = make_filters_result(vec![&provider, &provider, &consumer], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info());
+        let result = toposort_steps(&filter_res, &make_os_info(), None);
 
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
@@ -661,7 +674,7 @@ mod tests {
         let step = make_step("step", vec![], vec![]);
         let filter_res = make_filters_result(vec![&step, &step], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result.len(), 2);
         assert!(result.iter().all(|step| step.id == "step"));
@@ -672,7 +685,7 @@ mod tests {
         let provider = make_step("provider", vec![], vec!["artifact"]);
         let filter_res = make_filters_result(vec![&provider, &provider], vec![]);
 
-        let result = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(result.len(), 2);
         assert!(result.iter().all(|step| step.id == "provider"));
@@ -716,7 +729,7 @@ mod tests {
 
         let filter_res =
             make_filters_result(vec![&consumer, &provider], vec![(ByTags, &dependency)]);
-        let steps = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let steps = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         let marker_content = std::fs::read_to_string(&marker).unwrap();
         assert_eq!(marker_content, "hit\n");
@@ -752,7 +765,7 @@ mod tests {
             ..Default::default()
         };
 
-        filter_requires(&mut step, &make_os_info()).unwrap();
+        filter_requires(&mut step, &make_os_info(), None).unwrap();
 
         // The when-script passes only if $MEPRIS_REQ_WHEN_VAR_12345 == "foo", i.e. only
         // if the value from `with` was injected into the script's environment.
@@ -807,7 +820,7 @@ mod tests {
 
         let filter_res = make_filters_result(vec![&step1, &step2, &step3, &step4], vec![]);
 
-        let steps = toposort_steps(&filter_res, &make_os_info()).unwrap();
+        let steps = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
 
         assert_eq!(steps[1].id, "step2");
         assert!(steps[1].requires.is_empty());

@@ -1,9 +1,11 @@
 use crate::config::StepSelectionReason;
 use crate::logging::EventType;
+use crate::runner::context::RunContext;
 use crate::runner::{Step, StepCompletedResult};
 use crate::system::shell::is_shell_available;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+
 use tracing::debug;
 
 #[derive(Debug, Default)]
@@ -66,13 +68,13 @@ pub struct RunPlan {
     pub steps_to_run: Vec<StepRun>,
 }
 
-pub fn run(steps: &[Step]) -> anyhow::Result<RunPlan> {
+pub fn run(steps: &[Step], ctx: Option<&RunContext>) -> anyhow::Result<RunPlan> {
     let mut res = RunPlan {
         steps_to_run: vec![],
     };
 
     for step in steps {
-        let step_completed_res = step.is_completed(None)?;
+        let step_completed_res = step.is_completed(None, ctx)?;
         let mut step_dry_run = StepRun {
             id: step.id.clone(),
             source_file: step.source_file.clone(),

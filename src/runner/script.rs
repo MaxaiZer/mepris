@@ -1,13 +1,14 @@
+use crate::runner::context::RunContext;
 use crate::runner::script_checker::ScriptChecker;
 use crate::system::os_info::{OS_INFO, Platform};
 use crate::system::shell::Shell;
 use crate::{config, utils};
 use anyhow::{Context, bail};
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::collections::HashSet;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{env, thread};
@@ -236,6 +237,7 @@ pub fn run_script(
     dir: &Path,
     script_checker: Option<&mut dyn ScriptChecker>,
     out: &mut dyn Write,
+    ctx: Option<&RunContext>,
 ) -> anyhow::Result<ScriptResult> {
     if let Some(script_checker) = script_checker {
         if requires_syntax_check_before_run(script.shell.clone())
@@ -255,6 +257,7 @@ pub fn run_script(
         &script.env_values,
         env::var("MEPRIS_TEST_SCRIPT_OUTPUT").is_ok(),
         out,
+        ctx,
     )?;
     get_script_result(&status, &time, String::new(), String::new())
 }
@@ -263,6 +266,7 @@ pub fn run_noninteractive_script(
     script: &Script,
     dir: &Path,
     script_checker: Option<&mut dyn ScriptChecker>,
+    ctx: Option<&RunContext>,
 ) -> anyhow::Result<ScriptResult> {
     if let Some(script_checker) = script_checker {
         if !script_checker.is_checked(script) {
@@ -275,6 +279,9 @@ pub fn run_noninteractive_script(
     command.args(args);
     for (key, value) in &script.env_values {
         command.env(key, value);
+    }
+    if let Some(ctx) = ctx {
+        command.env("MEPRIS_TMP_DIR", ctx.tmp_dir());
     }
     command.stdin(Stdio::null());
     command.current_dir(dir);
@@ -361,11 +368,15 @@ fn run_interactive_command(
     env_values: &BTreeMap<String, String>,
     testable_output: bool,
     out: &mut dyn Write,
+    ctx: Option<&RunContext>,
 ) -> anyhow::Result<std::process::ExitStatus> {
     let mut command = Command::new(cmd);
     command.args(args);
     for (key, value) in env_values {
         command.env(key, value);
+    }
+    if let Some(ctx) = ctx {
+        command.env("MEPRIS_TMP_DIR", ctx.tmp_dir());
     }
     command.stdin(Stdio::inherit());
 
@@ -570,11 +581,23 @@ mod tests {
 
         // bash skips .ps1 files, pwsh skips .sh files
         assert_eq!(
-            apply_prelude("echo main", &Bash, "s", &[ps_file.to_string_lossy().to_string()]).unwrap(),
+            apply_prelude(
+                "echo main",
+                &Bash,
+                "s",
+                &[ps_file.to_string_lossy().to_string()]
+            )
+            .unwrap(),
             "echo main"
         );
         assert_eq!(
-            apply_prelude("echo main", &PowerShellCore, "s", &[sh_file.to_string_lossy().to_string()]).unwrap(),
+            apply_prelude(
+                "echo main",
+                &PowerShellCore,
+                "s",
+                &[sh_file.to_string_lossy().to_string()]
+            )
+            .unwrap(),
             "echo main"
         );
 
@@ -597,8 +620,7 @@ mod tests {
 
     #[test]
     fn test_apply_prelude_missing_file_error() {
-        let err = apply_prelude("echo main", &Bash, "s1", &["no/such/file.sh".into()])
-            .unwrap_err();
+        let err = apply_prelude("echo main", &Bash, "s1", &["no/such/file.sh".into()]).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("prelude file"), "{msg}");
     }
@@ -625,7 +647,7 @@ mod tests {
             code: "echo hello; echo oops >&2; exit 3".to_string(),
             env_values: BTreeMap::new(),
         };
-        let res = run_noninteractive_script(&script, Path::new("."), None)?;
+        let res = run_noninteractive_script(&script, Path::new("."), None, None)?;
         assert!(matches!(res.status, ScriptStatus::Failed(3)));
         assert_eq!(res.stdout.trim(), "hello");
         assert_eq!(res.stderr.trim(), "oops");
@@ -640,7 +662,7 @@ mod tests {
             code: "exit 0".to_string(),
             env_values: BTreeMap::new(),
         };
-        let res = run_noninteractive_script(&script, Path::new("."), None)?;
+        let res = run_noninteractive_script(&script, Path::new("."), None, None)?;
         assert!(matches!(res.status, ScriptStatus::Success));
         assert!(res.stdout.is_empty());
         assert!(res.stderr.is_empty());

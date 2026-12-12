@@ -17,6 +17,7 @@ pub struct RunStateSaver {
     pub tags_expr: Option<String>,
     pub selected_steps: Vec<String>,
     pub previously_handled_steps: HashSet<String>,
+    pub tmp_dir: Option<String>,
 }
 
 impl runner::StateSaver for RunStateSaver {
@@ -31,6 +32,7 @@ impl runner::StateSaver for RunStateSaver {
             interactive: state.interactive,
             completed: state.completed,
             handled_steps,
+            tmp_dir: self.tmp_dir.clone(),
         })
     }
 }
@@ -43,6 +45,7 @@ pub struct RunInfo {
     pub interactive: bool,
     pub handled_steps: HashSet<String>,
     pub completed: bool,
+    pub tmp_dir: Option<String>,
 }
 
 pub fn load_env(config_file_path: &str) -> Result<()> {

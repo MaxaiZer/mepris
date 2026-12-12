@@ -109,6 +109,78 @@ After step is filtered by tags / OS / when-script, it executes like this:
 - Run the main script
 - Run the check-script
 
+### Temporary directory
+
+Every run gets a unique temporary directory exposed to all scripts as `$MEPRIS_TMP_DIR` (PowerShell: `$env:MEPRIS_TMP_DIR`):
+
+- Created by mepris before any script runs, with `0700` permissions on Unix.
+- Available in every script kind: `pre_script`, `script`, `check` (both the completion check and the post-run check), `when`, and `when` inside `requires`.
+- Preserved when a run fails: `mepris resume` continues with the same directory, so artifacts written by steps that were already completed (and are therefore skipped by `resume`) remain available.
+- Removed after a successful run. A new `mepris run` (not a resume) starts with a fresh, empty directory and discards the directory of the previous failed run.
+- May be lost across a reboot or when the system cleans up its temp directories; `resume` then starts with a new, empty directory.
+
+Use it for data that should live for the duration of one run (including its resumes):
+
+```yaml
+steps:
+  - id: fetch-tool
+    script: |
+      curl -fL https://example.com/tool.tar.gz -o "$MEPRIS_TMP_DIR/tool.tar.gz"
+
+  - id: install-tool
+    script: |
+      tar -xzf "$MEPRIS_TMP_DIR/tool.tar.gz" -C /usr/local
+```
+
+Do not use it for persistent data or secrets — the directory lives only until the run completes successfully (or a new run starts) and may be wiped by a reboot.
+
+If a step needs its own workspace, create a subdirectory yourself (the base directory is shared between steps):
+
+```bash
+step_dir="$MEPRIS_TMP_DIR/steps/my-step"
+mkdir -p "$step_dir"
+```
+
+#### Sharing environment variables between steps
+
+Since each script runs in its own process, variables exported in one script are not visible in the next. Combine the temporary directory with a `prelude` to share them: keep a `env.sh` in `$MEPRIS_TMP_DIR` that scripts append to and dot-source back. Example in bash:
+
+```bash
+# helpers.sh
+mepris_run_env_load() {
+  local file="$MEPRIS_TMP_DIR/env.sh"
+  if [ -f "$file" ]; then
+    . "$file"
+  fi
+}
+
+mepris_run_env_set() {
+  local name="$1"
+  local value="$2"
+  printf 'export %s=%q\n' "$name" "$value" >> "$MEPRIS_TMP_DIR/env.sh"
+}
+```
+
+```yaml
+defaults:
+  prelude: ./helpers.sh
+
+steps:
+  - id: generate-token
+    script: |
+      mepris_run_env_set TOKEN "$(generate-token)"
+
+  - id: deploy
+    script: |
+      mepris_run_env_load
+      deploy --token "$TOKEN"
+```
+
+Notes:
+
+- `mepris_run_env_load` is not called automatically — either call it at the top of the scripts that need the values, or add it to the end of the prelude itself.
+- Values written by a step are visible to later steps of the same run, including after `mepris resume`; the file is deleted with the directory once the run completes successfully.
+
 ## .env support
 
 If a .env file exists in the working directory **alongside the main YAML config file**, its variables are automatically loaded (override existing ones).

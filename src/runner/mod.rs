@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod context;
 pub mod dry;
 pub mod interactive;
 mod pkg;
@@ -13,6 +14,8 @@ pub mod script_checker;
 pub mod state;
 
 pub use interactive::{CliInteractor, Decision, Interactor};
+
+use context::RunContext;
 
 use crate::{config, config::aliases::load_aliases};
 
@@ -172,6 +175,7 @@ impl Step {
     pub fn is_completed(
         &self,
         script_checker: Option<&mut dyn ScriptChecker>,
+        ctx: Option<&RunContext>,
     ) -> Result<StepCompletedResult> {
         if self.package_setup.is_none() && self.check_script.is_none() {
             return match self.script {
@@ -215,8 +219,9 @@ impl Step {
         }
 
         if let Some(check_script) = self.check_script.as_ref() {
-            let res = run_noninteractive_script(check_script, self.directory(), script_checker)
-                .context(format!("failed to run check-script for step '{}'", self.id))?;
+            let res =
+                run_noninteractive_script(check_script, self.directory(), script_checker, ctx)
+                    .context(format!("failed to run check-script for step '{}'", self.id))?;
 
             debug!(
                 event_type = %EventType::ScriptCompleted.as_str(),
@@ -248,6 +253,7 @@ pub fn run(
     script_checker: &mut dyn ScriptChecker,
     mut interactor: Option<&mut dyn Interactor>,
     out: &mut impl Write,
+    ctx: Option<&RunContext>,
 ) -> Result<Option<dry::RunPlan>> {
     let aliases = load_aliases(params.source_file_path.parent().unwrap())?;
     let mut steps: Vec<Step> = steps
@@ -257,7 +263,7 @@ pub fn run(
 
     let _span = info_span!("run").entered();
     if params.dry_run {
-        return dry::run(&steps).map(Some);
+        return dry::run(&steps, ctx).map(Some);
     }
 
     let total_steps = steps.len();
@@ -290,7 +296,7 @@ pub fn run(
             warn!("failed to save run state");
         }
 
-        let completion = step.is_completed(Some(script_checker))?;
+        let completion = step.is_completed(Some(script_checker), ctx)?;
         if interactive && let Some(interactor) = interactor.as_mut() {
             match interactor.ask_confirmation(step, has_broken_deps, &completion, out)? {
                 Decision::Run => {}
@@ -316,7 +322,7 @@ pub fn run(
             bail!("cannot run step with broken dependencies without interactive mode")
         }
 
-        run_step(step, &completion, script_checker, out)
+        run_step(step, &completion, script_checker, out, ctx)
             .context(format!("failed to run step '{}'", step.id))?;
 
         if has_broken_deps {
@@ -347,6 +353,7 @@ fn run_step(
     completion: &StepCompletedResult,
     script_checker: &mut dyn ScriptChecker,
     out: &mut impl Write,
+    ctx: Option<&RunContext>,
 ) -> Result<()> {
     let _span = info_span!("step_run").entered();
     info!(event_type = %EventType::StepRunStarted.as_str());
@@ -357,7 +364,7 @@ fn run_step(
         |name: &str, script: &Option<Script>, out: &mut dyn Write| -> Result<()> {
             if let Some(script) = script {
                 info!(event_type = %EventType::ScriptStarted.as_str(), kind=name);
-                let result = run_script(script, step_dir, Some(script_checker), out);
+                let result = run_script(script, step_dir, Some(script_checker), out, ctx);
                 if let Ok(res) = result.as_ref() {
                     debug!(
                         event_type = %EventType::ScriptCompleted.as_str(),
@@ -470,6 +477,7 @@ mod tests {
             &mut DefaultScriptChecker::new(),
             None,
             &mut output,
+            None,
         )?
         .unwrap();
 
@@ -515,6 +523,7 @@ mod tests {
             &mut DefaultScriptChecker::new(),
             None,
             &mut output,
+            None,
         )?
         .unwrap();
 
@@ -559,6 +568,7 @@ mod tests {
             &mut DefaultScriptChecker::new(),
             None,
             &mut output,
+            None,
         );
 
         let err = res.err().unwrap();
@@ -617,6 +627,7 @@ mod tests {
                 &mut DefaultScriptChecker::new(),
                 None,
                 &mut sink(),
+                None,
             )
             .unwrap();
         });
@@ -667,6 +678,7 @@ mod tests {
                 &mut DefaultScriptChecker::new(),
                 None,
                 &mut sink(),
+                None,
             )
         });
 
@@ -701,6 +713,7 @@ mod tests {
             Path::new("/"),
             Some(&mut mock_checker),
             &mut io::sink(),
+            None,
         )?;
 
         assert_eq!(mock_checker.check_value_calls, 0);
@@ -712,6 +725,7 @@ mod tests {
             Path::new("/"),
             Some(&mut mock_checker),
             &mut io::sink(),
+            None,
         )?;
 
         assert_eq!(mock_checker.check_value_calls, 1);
@@ -737,7 +751,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = step.is_completed(None)?;
+        let result = step.is_completed(None, None)?;
 
         assert_eq!(result, StepCompletedResult::FailedCheckScript);
         Ok(())
@@ -767,7 +781,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = step.is_completed(None)?;
+        let result = step.is_completed(None, None)?;
 
         assert_eq!(result, StepCompletedResult::Completed);
         Ok(())
@@ -788,7 +802,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = step.is_completed(None)?;
+        let result = step.is_completed(None, None)?;
 
         assert_eq!(result, StepCompletedResult::HasScriptWithoutCheck);
         Ok(())
@@ -815,7 +829,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = step.is_completed(None)?;
+        let result = step.is_completed(None, None)?;
 
         assert_eq!(result, StepCompletedResult::NotInstalledPackageManager);
         Ok(())

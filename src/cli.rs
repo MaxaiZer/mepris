@@ -1,6 +1,7 @@
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(name = "mepris")]
@@ -88,6 +89,8 @@ pub struct RunArgs {
     pub debug: bool,
     #[arg(skip)]
     pub previously_handled_steps: HashSet<String>,
+    #[arg(skip)]
+    pub tmp_dir: Option<PathBuf>,
 }
 
 #[derive(Args)]

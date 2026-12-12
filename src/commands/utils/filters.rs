@@ -5,6 +5,7 @@ use crate::config::expr::parse;
 use crate::config::expr::tags::eval_tags_expr;
 use crate::logging::{EventType, SpanType};
 use crate::runner;
+use crate::runner::context::RunContext;
 use crate::runner::script::{ScriptStatus, run_noninteractive_script};
 use crate::system::os_info::OsInfo;
 use anyhow::{Context, bail};
@@ -203,7 +204,10 @@ pub fn filter_by_os<'a>(steps: &[&'a Step], os_info: &OsInfo) -> FilterResult<'a
     }
 }
 
-pub fn filter_by_when_script<'a>(steps: &[&'a Step]) -> anyhow::Result<FilterResult<'a>> {
+pub fn filter_by_when_script<'a>(
+    steps: &[&'a Step],
+    ctx: Option<&RunContext>,
+) -> anyhow::Result<FilterResult<'a>> {
     let mut matching = Vec::new();
     let mut not_matching = Vec::new();
 
@@ -230,9 +234,13 @@ pub fn filter_by_when_script<'a>(steps: &[&'a Step]) -> anyhow::Result<FilterRes
             &s.with,
             &s.combined_prelude(),
         )?;
-        let run =
-            run_noninteractive_script(&script, Path::new(&s.source_file).parent().unwrap(), None)
-                .context(format!("failed to run when-script for step '{}'", s.id))?;
+        let run = run_noninteractive_script(
+            &script,
+            Path::new(&s.source_file).parent().unwrap(),
+            None,
+            ctx,
+        )
+        .context(format!("failed to run when-script for step '{}'", s.id))?;
 
         debug!(
             event_type = %EventType::ScriptCompleted.as_str(),
@@ -319,6 +327,7 @@ fn collect_when_candidates<'a>(
 pub fn filter_steps<'a>(
     steps: &'a [Step],
     config: &FilterConfig,
+    ctx: Option<&RunContext>,
 ) -> anyhow::Result<AllFiltersResult<'a>> {
     debug!("Filtering steps...");
     let _span = debug_span!(SpanType::Filter.as_str()).entered();
@@ -371,7 +380,7 @@ pub fn filter_steps<'a>(
     // dependencies and are kept in the provider map.
     if config.apply_when {
         let candidates = collect_when_candidates(&selected_steps, &all_steps, &res);
-        let filter_by_when = filter_by_when_script(&candidates)?;
+        let filter_by_when = filter_by_when_script(&candidates, ctx)?;
         res.add_not_matching(&filter_by_when);
     }
 
@@ -423,6 +432,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_ids(vec!["step1".to_string(), "step3".to_string()]),
+            None,
         )
         .unwrap();
 
@@ -450,6 +460,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_tags("linux".to_string()),
+            None,
         )
         .unwrap();
 
@@ -476,6 +487,7 @@ mod tests {
                 .apply_os(os_info.clone())
                 .apply_when()
                 .apply_tags("tag4".to_string()),
+            None,
         );
         assert!(result.is_err());
 
@@ -485,6 +497,7 @@ mod tests {
                 .apply_os(os_info.clone())
                 .apply_when()
                 .apply_tags("tag1 || tag4".to_string()),
+            None,
         );
         assert!(result.is_err());
 
@@ -494,6 +507,7 @@ mod tests {
                 .apply_os(os_info.clone())
                 .apply_when()
                 .apply_tags("!tag4".to_string()),
+            None,
         );
         assert!(result.is_err());
     }
@@ -510,8 +524,12 @@ mod tests {
         ];
         let os_info = create_os_info(Platform::Linux, None, vec![]);
 
-        let result =
-            filter_steps(&steps, &FilterConfig::new().apply_os(os_info).apply_when()).unwrap();
+        let result = filter_steps(
+            &steps,
+            &FilterConfig::new().apply_os(os_info).apply_when(),
+            None,
+        )
+        .unwrap();
 
         assert_eq!(result.filtered_steps.len(), 2);
         assert!(result.filtered_steps.iter().any(|s| s.id == "step1"));
@@ -559,6 +577,7 @@ mod tests {
                 ])
                 .apply_tags("tag1".to_string())
                 .apply_previously_run_ids(vec!["step2".to_string()]),
+            None,
         )
         .unwrap();
 
@@ -655,6 +674,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_ids(steps_ids),
+            None,
         )
         .unwrap();
 
@@ -735,6 +755,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_tags("go".to_string()),
+            None,
         )
         .unwrap();
 
@@ -811,6 +832,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_ids(vec!["selected".to_string()]),
+            None,
         )
         .unwrap();
 

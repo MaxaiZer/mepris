@@ -317,6 +317,7 @@ mod tests {
                 &mut MockScriptChecker,
                 Some(&mut interactor),
                 &mut sink(),
+                None,
             )
             .unwrap();
         });
@@ -358,6 +359,7 @@ mod tests {
             &mut MockScriptChecker,
             Some(&mut interactor),
             &mut output,
+            None,
         )?;
 
         let output_str = String::from_utf8(output).unwrap();
@@ -389,6 +391,7 @@ mod tests {
             &mut MockScriptChecker,
             Some(&mut interactor),
             &mut output,
+            None,
         )?;
 
         assert!(result.is_none());
@@ -415,6 +418,7 @@ mod tests {
                 &mut MockScriptChecker,
                 Some(&mut interactor),
                 &mut sink(),
+                None,
             )
             .unwrap();
         });
@@ -481,6 +485,7 @@ mod tests {
                 &mut MockScriptChecker,
                 Some(&mut interactor),
                 &mut sink(),
+                None,
             );
         });
 
@@ -549,6 +554,7 @@ mod tests {
                 &mut MockScriptChecker,
                 Some(&mut interactor),
                 &mut sink(),
+                None,
             )
             .unwrap();
         });
@@ -586,6 +592,7 @@ mod tests {
                 &mut MockScriptChecker,
                 None,
                 &mut sink(),
+                None,
             )
             .unwrap();
         });
@@ -642,6 +649,7 @@ mod tests {
                 &mut MockScriptChecker,
                 Some(&mut interactor),
                 &mut sink(),
+                None,
             )
             .unwrap();
         });

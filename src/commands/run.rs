@@ -1,4 +1,4 @@
-use super::utils::{RunStateSaver, check_env, load_env};
+use super::utils::{RunInfo, RunStateSaver, check_env, load_env};
 use crate::commands::utils::filters::StepFilter::{
     ByIds, ByOs, ByPreviousRunState, ByTags, ByWhenScript,
 };
@@ -23,7 +23,7 @@ use colored::Colorize;
 use std::collections::HashSet;
 use std::io::{BufReader, Write, stdin};
 use std::path::Path;
-use tracing::info;
+use tracing::{debug, info, warn};
 
 impl From<&RunArgs> for FilterConfig {
     fn from(args: &RunArgs) -> Self {
@@ -47,7 +47,7 @@ impl From<&RunArgs> for FilterConfig {
 }
 
 pub fn handle(args: RunArgs, out: &mut impl Write) -> Result<()> {
-    let state_saver = RunStateSaver {
+    let mut state_saver = RunStateSaver {
         file: utils::file::get_absolute_path(&args.file, None)?
             .to_str()
             .unwrap()
@@ -55,6 +55,7 @@ pub fn handle(args: RunArgs, out: &mut impl Write) -> Result<()> {
         tags_expr: args.tags_expr.clone(),
         selected_steps: args.steps.clone(),
         previously_handled_steps: args.previously_handled_steps.clone(),
+        tmp_dir: None,
     };
     let mut script_checker = DefaultScriptChecker::new();
     let interactor: Option<&mut dyn Interactor> = if args.interactive {
@@ -65,12 +66,35 @@ pub fn handle(args: RunArgs, out: &mut impl Write) -> Result<()> {
 
     load_env(&args.file)?;
 
+    if args.tmp_dir.is_none() && !args.dry_run {
+        remove_stale_tmp_dir();
+    }
+
+    let run_ctx = match args.tmp_dir.as_deref() {
+        Some(path) => match runner::context::RunContext::reuse(path)? {
+            Some(ctx) => {
+                debug!("MEPRIS_TMP_DIR (reused): {}", ctx.tmp_dir().display());
+                ctx
+            }
+            None => {
+                warn!(
+                    "previous temp directory {} is no longer available; creating a new one",
+                    path.display()
+                );
+                runner::context::RunContext::new()?
+            }
+        },
+        None => runner::context::RunContext::new()?,
+    };
+    state_saver.tmp_dir = Some(run_ctx.tmp_dir().to_string_lossy().into_owned());
+    debug!("MEPRIS_TMP_DIR: {}", run_ctx.tmp_dir().display());
+
     let steps = config::load_steps(&args.file, ValidationMode::Full)?;
     if steps.is_empty() {
         bail!("The file doesn't contain any steps");
     }
 
-    let filter_result = filter_steps(&steps, &FilterConfig::from(&args))?;
+    let filter_result = filter_steps(&steps, &FilterConfig::from(&args), Some(&run_ctx))?;
 
     if filter_result.filtered_steps.is_empty() && !args.dry_run {
         info!("ℹ️ No steps match the selected filters or current environment");
@@ -79,21 +103,41 @@ pub fn handle(args: RunArgs, out: &mut impl Write) -> Result<()> {
 
     check_env(&filter_result.filtered_steps)?;
 
-    let steps = toposort_steps(&filter_result, &OS_INFO)?;
+    let steps = toposort_steps(&filter_result, &OS_INFO, Some(&run_ctx))?;
 
     let params = runner::RunParameters {
         source_file_path: state_saver.file.clone().into(),
         dry_run: args.dry_run,
     };
 
-    let dry_run_plan = runner::run(
+    let dry_run_plan = match runner::run(
         &steps[..],
         &params,
         &state_saver,
         &mut script_checker,
         interactor,
         out,
-    )?;
+        Some(&run_ctx),
+    ) {
+        Ok(plan) => {
+            if !args.dry_run {
+                if run_completed() {
+                    if let Err(err) = run_ctx.cleanup() {
+                        warn!("{err:#}");
+                    }
+                } else {
+                    run_ctx.keep();
+                }
+            }
+            plan
+        }
+        Err(err) => {
+            if !args.dry_run {
+                run_ctx.keep();
+            }
+            return Err(err);
+        }
+    };
 
     if args.dry_run
         && let Some(dry_run_plan) = dry_run_plan
@@ -119,6 +163,23 @@ pub fn handle(args: RunArgs, out: &mut impl Write) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+fn run_completed() -> bool {
+    crate::runner::state::get::<RunInfo>().is_ok_and(|info| info.completed)
+}
+
+fn remove_stale_tmp_dir() {
+    let Ok(info) = crate::runner::state::get::<RunInfo>() else {
+        return;
+    };
+    let Some(path) = info.tmp_dir else {
+        return;
+    };
+
+    if let Err(err) = runner::context::RunContext::remove_managed(Path::new(&path)) {
+        warn!("{err:#}");
+    }
 }
 
 fn print_dry_run_info(
@@ -468,6 +529,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_tags("tag".to_string()),
+            None,
         )
         .unwrap();
         let dry_run_plan = RunPlan {
@@ -516,8 +578,12 @@ mod tests {
         ];
         let os_info = create_os_info();
 
-        let filter_res =
-            filter_steps(&steps, &FilterConfig::new().apply_os(os_info).apply_when()).unwrap();
+        let filter_res = filter_steps(
+            &steps,
+            &FilterConfig::new().apply_os(os_info).apply_when(),
+            None,
+        )
+        .unwrap();
         let dry_run_plan = RunPlan {
             steps_to_run: vec![create_step_run(
                 "step3",
@@ -564,8 +630,12 @@ mod tests {
         ];
         let os_info = create_os_info();
 
-        let filter_res =
-            filter_steps(&steps, &FilterConfig::new().apply_os(os_info).apply_when()).unwrap();
+        let filter_res = filter_steps(
+            &steps,
+            &FilterConfig::new().apply_os(os_info).apply_when(),
+            None,
+        )
+        .unwrap();
         let dry_run_plan = RunPlan {
             steps_to_run: vec![create_step_run(
                 "step3",
@@ -615,6 +685,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_tags("tag".to_string()),
+            None,
         )
         .unwrap();
         let dry_run_plan = RunPlan {
@@ -684,6 +755,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_tags("tag".to_string()),
+            None,
         )
         .unwrap();
         let dry_run_plan = RunPlan {
@@ -765,6 +837,7 @@ mod tests {
                 .apply_when()
                 .apply_tags("tag".to_string())
                 .apply_previously_run_ids(vec!["step1".to_string()]),
+            None,
         )
         .unwrap();
         let dry_run_plan = RunPlan {
@@ -832,6 +905,7 @@ mod tests {
                 .apply_os(os_info)
                 .apply_when()
                 .apply_ids(vec!["step3".to_string()]),
+            None,
         )
         .unwrap();
         let dry_run_plan = RunPlan {
@@ -886,6 +960,7 @@ mod tests {
                 .apply_when()
                 .apply_ids(vec!["step3".to_string()])
                 .apply_previously_run_ids(vec!["step1".to_string()]),
+            None,
         )
         .unwrap();
         let dry_run_plan = RunPlan {
@@ -936,6 +1011,7 @@ mod tests {
                 .apply_when()
                 .apply_tags("tag".to_string())
                 .apply_previously_run_ids(vec!["step1".to_string()]),
+            None,
         )
         .unwrap();
         let dry_run_plan = RunPlan {
@@ -976,8 +1052,12 @@ mod tests {
         }];
         let os_info = create_os_info();
 
-        let filter_res =
-            filter_steps(&steps, &FilterConfig::new().apply_os(os_info).apply_when()).unwrap();
+        let filter_res = filter_steps(
+            &steps,
+            &FilterConfig::new().apply_os(os_info).apply_when(),
+            None,
+        )
+        .unwrap();
         let dry_run_plan = RunPlan {
             steps_to_run: vec![create_step_run(
                 "step1",
@@ -1013,8 +1093,12 @@ mod tests {
         }];
         let os_info = create_os_info();
 
-        let filter_res =
-            filter_steps(&steps, &FilterConfig::new().apply_os(os_info).apply_when()).unwrap();
+        let filter_res = filter_steps(
+            &steps,
+            &FilterConfig::new().apply_os(os_info).apply_when(),
+            None,
+        )
+        .unwrap();
         let dry_run_plan = RunPlan {
             steps_to_run: vec![],
         };

@@ -36,7 +36,7 @@ pub fn handle(args: ValidateArgs, _: &mut impl Write) -> Result<()> {
         bail!("The file doesn't contain any steps");
     }
 
-    let filter_result = filter_steps(&steps, &FilterConfig::from(&args))?;
+    let filter_result = filter_steps(&steps, &FilterConfig::from(&args), None)?;
     let steps = filter_result
         .filtered_steps
         .into_iter()

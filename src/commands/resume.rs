@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::path::PathBuf;
 
 use anyhow::Result;
 
@@ -20,6 +21,7 @@ pub fn handle(args: ResumeArgs, out: &mut impl Write) -> Result<()> {
     }
 
     let interactive = args.interactive || state.interactive;
+    let tmp_dir = state.tmp_dir.as_ref().map(PathBuf::from);
 
     run::handle(
         RunArgs {
@@ -27,6 +29,7 @@ pub fn handle(args: ResumeArgs, out: &mut impl Write) -> Result<()> {
             tags_expr: state.tags_expr,
             steps: state.selected_steps,
             previously_handled_steps: state.handled_steps,
+            tmp_dir,
             interactive,
             dry_run: args.dry_run,
             show_skipped: args.show_skipped,

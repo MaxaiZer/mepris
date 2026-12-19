@@ -297,9 +297,10 @@ pub fn run(
         }
 
         let completion = step.is_completed(Some(script_checker), ctx)?;
+        let mut broken_deps_approved = false;
         if interactive && let Some(interactor) = interactor.as_mut() {
             match interactor.ask_confirmation(step, has_broken_deps, &completion, out)? {
-                Decision::Run => {}
+                Decision::Run => broken_deps_approved = true,
                 Decision::Skip => {
                     if completion == StepCompletedResult::Completed {
                         execution_results.insert(step.id.clone(), ExecutionResult::Completed);
@@ -310,7 +311,10 @@ pub fn run(
                     continue;
                 }
                 Decision::Abort => return Ok(None),
-                Decision::LeaveInteractiveMode => interactive = false,
+                Decision::LeaveInteractiveMode => {
+                    interactive = false;
+                    broken_deps_approved = true;
+                }
             }
         } else if completion == StepCompletedResult::Completed {
             info!(event_type = %EventType::CompletedStepSkipped.as_str());
@@ -318,7 +322,7 @@ pub fn run(
             continue;
         }
 
-        if !interactive && has_broken_deps {
+        if has_broken_deps && !broken_deps_approved {
             bail!("cannot run step with broken dependencies without interactive mode")
         }
 

@@ -66,6 +66,7 @@ pub fn ask_confirmation(
     }
     if has_broken_deps {
         cmds[0] = "r=Run anyway";
+        cmds[3] = "l=Run anyway and leave interactive mode";
     }
 
     let letters: Vec<String> = cmds
@@ -433,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn test_interactive_skip_dependency_and_leave_mode() -> Result<()> {
+    fn test_interactive_leave_mode_still_rejects_later_broken_dependency() -> Result<()> {
         let steps = vec![
             config::Step {
                 id: "test-step-1".to_string(),
@@ -503,6 +504,69 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("cannot run step with broken dependencies without interactive mode")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_interactive_leave_mode_runs_step_with_broken_dependency() -> Result<()> {
+        let steps = vec![
+            config::Step {
+                id: "test-step-1".to_string(),
+                script: Some(config::Script {
+                    shell: Some(Shell::Bash),
+                    code: "echo dependency".to_string(),
+                }),
+                source_file: "/test.yaml".to_string(),
+                selection_reason: Some(MatchedFilter),
+                ..Default::default()
+            },
+            config::Step {
+                id: "test-step-2".to_string(),
+                script: Some(config::Script {
+                    shell: Some(Shell::Bash),
+                    code: "echo dependent".to_string(),
+                }),
+                source_file: "/test.yaml".to_string(),
+                selection_reason: Some(MatchedFilter),
+                dependencies: vec!["test-step-1".to_string()],
+                ..Default::default()
+            },
+        ];
+
+        let mut interactor = MockInteractor {
+            decisions: vec![Decision::Skip, Decision::LeaveInteractiveMode],
+        };
+
+        let mut result: Option<RunPlan> = None;
+        let trace_output = run_with_tracing(false, || {
+            result = crate::runner::run(
+                &steps,
+                &crate::runner::RunParameters {
+                    dry_run: false,
+                    source_file_path: std::path::PathBuf::from("/test.yaml"),
+                },
+                &FakeStateSaver,
+                &mut MockScriptChecker,
+                Some(&mut interactor),
+                &mut sink(),
+                None,
+            )
+            .unwrap();
+        });
+
+        assert!(result.is_none());
+        assert!(
+            trace_output
+                .as_string()
+                .contains("Running step 'test-step-2'"),
+            "unexpected output: {}",
+            trace_output.as_string()
+        );
+        assert!(
+            trace_output.as_string().contains("Run completed"),
+            "unexpected output: {}",
+            trace_output.as_string()
         );
         Ok(())
     }
@@ -1145,6 +1209,13 @@ mod tests {
         assert_eq!(decision, Decision::Run);
         assert!(
             trace_output.as_string().contains("Run anyway"),
+            "unexpected output: {}",
+            trace_output.as_string()
+        );
+        assert!(
+            trace_output
+                .as_string()
+                .contains("l=Run anyway and leave interactive mode"),
             "unexpected output: {}",
             trace_output.as_string()
         );

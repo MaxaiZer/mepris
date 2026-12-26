@@ -74,11 +74,15 @@ pub fn toposort_steps(
         graph.add_vertex(i);
         let step_id = steps[i].id.clone();
         let requires = steps[i].requires.clone();
+        let mut seen_provider_indices: HashSet<usize> = HashSet::new();
 
         for require in &requires {
             if let Some(provider_indices) = providers.get(&require.id) {
                 for provider in provider_indices {
                     let provider_idx = provider.step_idx;
+                    if !seen_provider_indices.insert(provider_idx) {
+                        continue;
+                    }
                     let provider_id = steps[provider_idx].id.clone();
 
                     steps[provider_idx].dependency_of.push(step_id.clone());
@@ -689,6 +693,20 @@ mod tests {
 
         assert_eq!(result.len(), 2);
         assert!(result.iter().all(|step| step.id == "provider"));
+    }
+
+    #[test]
+    fn test_multiple_requires_same_provider_are_deduplicated() {
+        let provider = make_step("provider", vec![], vec!["first", "second"]);
+        let consumer = make_step("consumer", vec!["first", "second"], vec![]);
+        let filter_res = make_filters_result(vec![&consumer, &provider], vec![]);
+
+        let result = toposort_steps(&filter_res, &make_os_info(), None).unwrap();
+
+        assert_eq!(result[0].id, "provider");
+        assert_eq!(result[0].dependency_of, vec!["consumer"]);
+        assert_eq!(result[1].id, "consumer");
+        assert_eq!(result[1].dependencies, vec!["provider"]);
     }
 
     #[test]

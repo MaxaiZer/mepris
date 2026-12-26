@@ -36,13 +36,13 @@ mepris run -f config.yaml --dry-run --show-env
 
 Dry-run output example:
 ```
-[PULLED DEPENDENCIES]
-🚀 Would run step install_postgres (dependency of setup_db)
-📦 Would install packages postgres (pacman)
+Legend: 🟢 - selected; unmarked - pulled dependency
 
-[SELECTED STEPS]
-🚀 Would run step setup_db (pending steps: install_postgres)
-✅ Step install-rust completed
+From config.yaml:
+  🚀 Would run step install_postgres (dependency of setup_db)
+  📦 Would install packages postgres (pacman)
+  🚀 Would run step setup_db (pending steps: install_postgres) 🟢
+  ✅ Step install-rust completed 🟢
 ```
 
 With `--show-env` every step gets its environment listed: declared `env` variables with their current values (taken from the environment mepris itself runs in, including `.env`) and the values `mepris` resolved from `with`.

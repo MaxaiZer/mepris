@@ -877,8 +877,8 @@ fn test_resume_dry_run_shows_completed_dependency_as_skipped() {
         "expected 'step1' to be listed only in the previous-run skipped section: {output}"
     );
     assert!(
-        output.contains("[PULLED DEPENDENCIES]"),
-        "expected pending dependency 'step2' to still be planned: {output}"
+        output.contains("Legend: 🟢 - selected; unmarked - pulled dependency"),
+        "expected a legend because pending dependency 'step2' is still planned: {output}"
     );
     assert!(
         output.contains("step2"),

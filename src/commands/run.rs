@@ -25,6 +25,8 @@ use std::io::{BufReader, Write, stdin};
 use std::path::Path;
 use tracing::{debug, info, warn};
 
+const SELECTED_STEP_MARKER: &str = "🟢";
+
 impl From<&RunArgs> for FilterConfig {
     fn from(args: &RunArgs) -> Self {
         let mut conf = FilterConfig::new()
@@ -189,26 +191,31 @@ fn print_dry_run_info(
     show_env: bool,
     out: &mut impl Write,
 ) -> Result<()> {
-    let has_pulled_dependencies = !dry_run_plan.steps_to_run.is_empty()
-        && dry_run_plan.steps_to_run.first().unwrap().selection_reason
-            == StepSelectionReason::Dependency;
+    let has_pulled_dependencies = dry_run_plan
+        .steps_to_run
+        .iter()
+        .any(|step| step.selection_reason == StepSelectionReason::Dependency);
     let mut previous_source_file = "";
-    let mut printed_selected_steps_line = false;
 
     if has_pulled_dependencies {
-        writeln!(out, "[PULLED DEPENDENCIES]")?;
+        writeln!(
+            out,
+            "Legend: {SELECTED_STEP_MARKER} - selected; unmarked - pulled dependency"
+        )?;
+        writeln!(out)?;
     }
 
     for step in &dry_run_plan.steps_to_run {
-        if has_pulled_dependencies
-            && step.selection_reason != StepSelectionReason::Dependency
-            && !printed_selected_steps_line
-        {
-            writeln!(out, "\n[SELECTED STEPS]")?;
-            previous_source_file = "";
-            printed_selected_steps_line = true;
-        }
         let step_extra_info = step_extra_info(step, &dry_run_plan.steps_to_run);
+        let mut details = if step_extra_info.is_empty() {
+            String::new()
+        } else {
+            format!(" {step_extra_info}")
+        };
+        if has_pulled_dependencies && step.selection_reason != StepSelectionReason::Dependency {
+            details.push(' ');
+            details.push_str(SELECTED_STEP_MARKER);
+        }
 
         let cur_source_file = Path::new(&step.source_file)
             .file_name()
@@ -225,12 +232,7 @@ fn print_dry_run_info(
         let step_id = step.id.as_str();
 
         if step.step_completed_result == StepCompletedResult::Completed {
-            writeln!(
-                out,
-                "  ✅ Step {} completed {}",
-                step_id.cyan(),
-                step_extra_info
-            )?;
+            writeln!(out, "  ✅ Step {} completed{}", step_id.cyan(), details)?;
             print_env_info(step, show_env, out)?;
             continue;
         }
@@ -239,16 +241,16 @@ fn print_dry_run_info(
             if step.packages_to_install.is_empty() {
                 writeln!(
                     out,
-                    "  ❔ Step {}: no check-script; step would run {}",
+                    "  ❔ Step {}: no check-script; step would run{}",
                     step_id.cyan(),
-                    step_extra_info,
+                    details,
                 )?;
             } else {
                 writeln!(
                     out,
-                    "  ❔ Step {}: all packages installed, but no check-script; step would still run {}",
+                    "  ❔ Step {}: all packages installed, but no check-script; step would still run{}",
                     step_id.cyan(),
-                    step_extra_info,
+                    details,
                 )?;
             }
 
@@ -257,12 +259,7 @@ fn print_dry_run_info(
             continue;
         }
 
-        writeln!(
-            out,
-            "  🚀 Would run step {} {}",
-            step_id.cyan(),
-            step_extra_info,
-        )?;
+        writeln!(out, "  🚀 Would run step {}{}", step_id.cyan(), details,)?;
 
         print_env_info(step, show_env, out)?;
         print_packages_info(step, out)?;
@@ -1146,9 +1143,116 @@ mod tests {
 
         print_dry_run_info(&excluded_steps, &dry_run_plan, true, false, &mut output).unwrap();
 
-        let output_str = String::from_utf8(output.into_inner()).unwrap();
-        assert!(output_str.contains("[PULLED DEPENDENCIES]"));
-        assert!(output_str.contains("\n[SELECTED STEPS]"));
+        let clean = strip_ansi_escapes::strip(output.into_inner());
+        let output_str = String::from_utf8(clean).unwrap();
+        assert!(output_str.contains(&format!(
+            "Legend: {SELECTED_STEP_MARKER} - selected; unmarked - pulled dependency"
+        )));
+        assert!(!output_str.contains("[PULLED DEPENDENCIES]"));
+        assert!(!output_str.contains("[SELECTED STEPS]"));
+
+        let dep_line = output_str
+            .lines()
+            .find(|line| line.contains("Step dep1 completed"))
+            .expect("missing dependency step line");
+        assert!(
+            !dep_line.contains(SELECTED_STEP_MARKER),
+            "dependency must be unmarked: {dep_line}"
+        );
+
+        let selected_line = output_str
+            .lines()
+            .find(|line| line.contains("Step step1"))
+            .expect("missing selected step line");
+        assert!(
+            selected_line.ends_with(SELECTED_STEP_MARKER),
+            "selected step must be marked: {selected_line}"
+        );
+    }
+
+    #[test]
+    fn test_print_info_dependencies_marker_with_interleaved_order() {
+        let mut output = Cursor::new(Vec::new());
+        let excluded_steps: Vec<&ExcludedStep> = vec![];
+        let dry_run_plan = RunPlan {
+            steps_to_run: vec![
+                create_step_run(
+                    "a",
+                    StepCompletedResult::HasScriptWithoutCheck,
+                    StepSelectionReason::MatchedFilter,
+                ),
+                StepRun {
+                    id: "b".to_string(),
+                    source_file: "test.yaml".to_string(),
+                    step_completed_result: StepCompletedResult::HasScriptWithoutCheck,
+                    selection_reason: StepSelectionReason::Dependency,
+                    dependency_of: vec!["c".to_string()],
+                    ..Default::default()
+                },
+                create_step_run(
+                    "c",
+                    StepCompletedResult::HasScriptWithoutCheck,
+                    StepSelectionReason::MatchedFilter,
+                ),
+            ],
+        };
+
+        print_dry_run_info(&excluded_steps, &dry_run_plan, true, false, &mut output).unwrap();
+
+        let clean = strip_ansi_escapes::strip(output.into_inner());
+        let output_str = String::from_utf8(clean).unwrap();
+        assert!(output_str.contains(&format!(
+            "Legend: {SELECTED_STEP_MARKER} - selected; unmarked - pulled dependency"
+        )));
+        assert!(!output_str.contains("[PULLED DEPENDENCIES]"));
+        assert!(!output_str.contains("[SELECTED STEPS]"));
+
+        let step_a = output_str
+            .lines()
+            .find(|line| line.contains("Step a"))
+            .expect("missing step a line");
+        assert!(
+            step_a.ends_with(SELECTED_STEP_MARKER),
+            "step a must be marked: {step_a}"
+        );
+
+        let step_b = output_str
+            .lines()
+            .find(|line| line.contains("Step b"))
+            .expect("missing step b line");
+        assert!(
+            !step_b.contains(SELECTED_STEP_MARKER),
+            "dependency step b must be unmarked: {step_b}"
+        );
+
+        let step_c = output_str
+            .lines()
+            .find(|line| line.contains("Step c"))
+            .expect("missing step c line");
+        assert!(
+            step_c.ends_with(SELECTED_STEP_MARKER),
+            "step c must be marked: {step_c}"
+        );
+    }
+
+    #[test]
+    fn test_print_info_no_legend_without_dependencies() {
+        let mut output = Cursor::new(Vec::new());
+        let excluded_steps: Vec<&ExcludedStep> = vec![];
+        let dry_run_plan = RunPlan {
+            steps_to_run: vec![create_step_run(
+                "step1",
+                StepCompletedResult::HasScriptWithoutCheck,
+                StepSelectionReason::MatchedFilter,
+            )],
+        };
+
+        print_dry_run_info(&excluded_steps, &dry_run_plan, true, false, &mut output).unwrap();
+
+        let clean = strip_ansi_escapes::strip(output.into_inner());
+        let output_str = String::from_utf8(clean).unwrap();
+        assert!(!output_str.contains("Legend:"));
+        assert!(!output_str.contains(SELECTED_STEP_MARKER));
     }
 
     #[test]
